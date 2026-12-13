@@ -19,7 +19,7 @@
 - **覆盖 10 个松下云端品类代号（9 大类家电）**：新风系统（`0800`/`0850`）、风暖浴霸（`0820`）、空气净化器（`0810`/`0830`）、加湿器（`0840`）、空调/风管机（`0900`）、冰箱（`0100`）、洗衣机（`0600`）、烘护干衣机（`0610`）、自动投放旋钮（`0630`）。
 - **原生 Home Assistant 多平台实体**：按设备能力自动创建 `fan`、`climate`、`humidifier`、`light`、`select`、`switch`、`number`、`sensor`、`binary_sensor`、`button` 实体。
 - **自动过滤松下协议占位值**：按字段精准过滤 `127`、`255`、`65535` 等哨兵值，不污染传感器读数与历史统计。
-- **自带全品类只读脱敏诊断工具**：`tools/probe_endpoints.py` 与 `tools/get_web_url.py` 支持扫描账号下所有品类设备并输出脱敏报告，便于快速适配新品类/新型号。
+- **自带全品类只读脱敏诊断**：Home Assistant 内「下载诊断信息」按钮一键生成脱敏诊断包（含云端全量设备清单与官方 Web 控制页探测）；`tools/probe_endpoints.py` 与 `tools/get_web_url.py` 仍可供开发者离线深度排查，便于快速适配新品类/新型号。
 
 ## 支持设备总览
 
@@ -110,14 +110,25 @@
 
 ## 诊断报告与申请适配新设备
 
-如果你的账号下有**暂未适配的松下智能家电**（或已有品类出现字段异常 / 控制无效），欢迎在仓库根目录运行只读脱敏诊断脚本收集信息并提交 Issue（请使用 **「新设备适配申请」** 模板）：
+如果你的账号下有**暂未适配的松下智能家电**（或已有品类出现字段异常 / 控制无效），**推荐直接使用 Home Assistant 内置的一键诊断**（无需安装任何工具）：
 
-```bash
-python -m pip install aiohttp
-PMS_USER='松下智家账号' PMS_PASS='松下智家密码' python tools/probe_endpoints.py --report
-```
+1. 打开「设置 → 设备与服务 → Panasonic Smart China」，点击右上角 `⋮` 菜单中的 **「下载诊断信息」**；或在单台设备的详情页中点击同一按钮。
+2. 浏览器会下载一份**已自动脱敏**的 JSON 诊断包（账号手机号、密码、SSID、usrId、token 与真实 MAC 均不可见；设备 ID 仅保留 `<mac:摘要>_品类_后缀`），并附上：
+   - 云端**全量绑定设备清单**（含未勾选、未适配品类的新家电）；
+   - 每台设备只读状态端点的实时探测结果与松下官方 Web 控制页可达性；
+   - 当前协议、验证状态、读写端点与上次轮询/控制错误摘要。
+3. 将该 `.json` 文件直接拖进仓库的 **「新设备适配申请」** Issue 即可。
 
-脚本会扫描账号下的**全部品类设备**，输出脱敏后的 `endpoint_report_*.json`（自动隐藏账号、会话 SSID、token 和设备 MAC），同时报告各设备的 `category`、`devSubTypeId`、`statusAll` 字段、已知接口探测结果以及松下官方 Web 控制页可达性。
+每台设备页的「诊断」卡片还会以传感器形式直观显示**「协议与适配状态」**（例如 `YUBA（协议已验证·待实机确认）`、`暂未适配（品类 0200）`）与**「通信诊断」**（`正常` / `轮询异常：…` / `控制异常：…`），无需翻看日志即可定位常见问题。
+
+> 面向开发者的进阶工具：仓库根目录的只读脱敏诊断脚本（`tools/probe_endpoints.py`）仍可离线输出更详细的端点字段级报告，便于适配新品类/新型号：
+>
+> ```bash
+> python -m pip install aiohttp
+> PMS_USER='松下智家账号' PMS_PASS='松下智家密码' python tools/probe_endpoints.py --report
+> ```
+>
+> 脚本会扫描账号下的**全部品类设备**，输出脱敏后的 `endpoint_report_*.json`（自动隐藏账号、会话 SSID、token 和设备 MAC），同时报告各设备的 `category`、`devSubTypeId`、`statusAll` 字段、已知接口探测结果以及松下官方 Web 控制页可达性。
 
 如需查看本地调试用的官方 Web 控制页入口，也可运行 `python tools/get_web_url.py --probe`（注意不要公开分享包含 `SSID` 的完整链接）。更多协议适配规范与开发流程请参考 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
@@ -132,6 +143,7 @@ custom_components/panasonic_smart_china/
   erv.py              # 向后兼容别名模块
   config_flow.py      # 账号登录、多设备勾选、重认证与选项流
   const.py            # 核心常量与协议注册表重导出
+  diagnostics.py      # HA 原生「下载诊断信息」脱敏诊断包（集成级 + 设备级）
   protocols/          # 分品类协议模块（纯标准库，无 HA 依赖）
     base.py           # 品类代号与声明式实体描述符
     erv.py            # 0800 / 0850 新风全系列

@@ -8,7 +8,7 @@ cloud session (``PanasonicAccountSession``).
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 import re
 import sys
@@ -41,6 +41,7 @@ from .const import (
     extract_device_category,
     protocols_for_category,
 )
+from .protocols.base import VERIFICATION_LIVE, VERIFICATION_PROTOCOL, VERIFICATION_EXPERIMENTAL
 from .tls import psmartcloud_fingerprint
 
 _LOGGER = logging.getLogger(__name__)
@@ -94,6 +95,10 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         )
         self._dev_sub_type_id = device_config.get(CONF_DEV_SUB_TYPE_ID)
         self._command_cache: dict[str, Any] = {}
+        self._last_status_ok: datetime | None = None
+        self._last_status_error: str | None = None
+        self._last_command_ok: datetime | None = None
+        self._last_command_error: str | None = None
         self._apply_protocol(self._pinned_subtype() or self._device_subtype)
         self._last_params = self._default_params.copy()
         self._last_status_all_raw: dict = {}
@@ -267,6 +272,69 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
     @property
     def humidifier_spec(self):
         return self._protocol.get("humidifier_spec")
+
+    # --- Diagnostics telemetry ----------------------------------------------
+
+    @property
+    def last_status_ok(self) -> datetime | None:
+        return getattr(self, "_last_status_ok", None)
+
+    @property
+    def last_status_error(self) -> str | None:
+        return getattr(self, "_last_status_error", None)
+
+    @property
+    def last_command_ok(self) -> datetime | None:
+        return getattr(self, "_last_command_ok", None)
+
+    @property
+    def last_command_error(self) -> str | None:
+        return getattr(self, "_last_command_error", None)
+
+    def protocol_verification_label(self) -> str:
+        """Human-readable verification status for the active protocol."""
+        level = self._protocol.get("verification", "unknown")
+        if level == VERIFICATION_LIVE:
+            return "已实机验证"
+        if level == VERIFICATION_PROTOCOL:
+            return "协议已验证·待实机确认"
+        if level == VERIFICATION_EXPERIMENTAL:
+            return "实验支持（APK 逆向）"
+        return "未知"
+
+    def diagnostics_snapshot(self) -> dict:
+        """Redacted per-device state snapshot for diagnostics downloads."""
+        protocol = self._protocol or {}
+        last_status_ok = self.last_status_ok
+        last_command_ok = self.last_command_ok
+        return {
+            "device_id": self._device_id,
+            "device_name": self._device_name,
+            "device_category": self.device_category,
+            "dev_sub_type_id": self._dev_sub_type_id,
+            "protocol": self._device_subtype,
+            "verification": protocol.get("verification"),
+            "verification_label": self.protocol_verification_label(),
+            "categories": list(protocol.get("categories", ())),
+            "status_get_url": getattr(self, "_url_get", None),
+            "status_all_url": protocol.get("aux_get_url") or URL_GET_DEV,
+            "status_set_url": getattr(self, "_url_set", None),
+            "identity_placement": "top-level" if self._status_identity_top_level else "params",
+            "last_status_poll": (
+                last_status_ok.isoformat() if last_status_ok else None
+            ),
+            "last_status_poll_error": self.last_status_error,
+            "last_command": (
+                last_command_ok.isoformat() if last_command_ok else None
+            ),
+            "last_command_error": self.last_command_error,
+            "raw_status_field_count": len(self._last_params),
+            "raw_status_all_field_count": len(self._last_status_all_raw),
+            "cached_command_keys": sorted(
+                key for key, value in self.command_cache.items() if value is not None
+            ),
+            "safe_control_keys": sorted(self._safe_control_keys),
+        }
 
     @property
     def declarative_sensors(self) -> tuple:
@@ -1178,20 +1246,24 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         )
 
         session = self._get_clientsession()
-        async with async_timeout.timeout(10):
-            response = await session.post(
-                self._url_set,
-                json=body,
-                headers=self._get_headers(for_set=True),
-                ssl=psmartcloud_fingerprint(),
-            )
-            try:
-                response_json = await response.json()
-            except Exception:  # noqa: BLE001
-                if self._allow_non_json_set_response:
-                    response_json = {}
-                else:
-                    raise
+        try:
+            async with async_timeout.timeout(10):
+                response = await session.post(
+                    self._url_set,
+                    json=body,
+                    headers=self._get_headers(for_set=True),
+                    ssl=psmartcloud_fingerprint(),
+                )
+                try:
+                    response_json = await response.json()
+                except Exception:  # noqa: BLE001
+                    if self._allow_non_json_set_response:
+                        response_json = {}
+                    else:
+                        raise
+        except Exception as exc:
+            self._record_command_result(ok=False, error=f"request failed: {exc}")
+            raise
 
         _LOGGER.debug("Device set response %s: %s", self._device_id, response_json)
 
@@ -1207,6 +1279,10 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                     )
                     return
             if error_code and error_code != "0":
+                self._record_command_result(
+                    ok=False,
+                    error=f"cloud error code {error_code}: {response_json}",
+                )
                 raise RuntimeError(
                     f"Panasonic set command failed for {self._device_id}: {response_json}"
                 )
@@ -1224,15 +1300,29 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         optimistic_params.update(applied_internal_changes)
         self._last_params = optimistic_params
         self.async_set_updated_data(self._last_params)
+        self._record_command_result(ok=True)
         if refresh:
             await asyncio.sleep(COMMAND_REFRESH_DELAY)
             await self.async_request_refresh()
 
     async def _async_update_data(self) -> dict:
-        data = await self._fetch_status()
+        try:
+            data = await self._fetch_status()
+        except Exception as exc:
+            self._last_status_error = str(exc)[:500]
+            raise
         if data is None:
             return self._last_params
+        self._last_status_ok = datetime.now(timezone.utc)
+        self._last_status_error = None
         return data
+
+    def _record_command_result(self, *, ok: bool, error: str = "") -> None:
+        if ok:
+            self._last_command_ok = datetime.now(timezone.utc)
+            self._last_command_error = None
+        else:
+            self._last_command_error = error[:500]
 
     def _response_error_code(self, response_json: dict) -> str:
         error_code = response_json.get("errorCode")

@@ -494,6 +494,54 @@ class PurifierAndCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("panasonic_AABBCCDDEEFF_0800_LD6C_breath_light", {e.unique_id for e in lights})
         self.assertIn("panasonic_AABBCCDDEEFF_0800_LD6C_oa_pm25", {e.unique_id for e in sensors})
 
+    async def test_in_app_diagnostic_sensors_and_ha_hook_exports(self):
+        from datetime import datetime, timezone
+        from homeassistant.helpers.entity import EntityCategory
+
+        diagnostics_mod = _load_package_module("diagnostics", "diagnostics.py")
+        self.assertTrue(hasattr(diagnostics_mod, "async_get_config_entry_diagnostics"))
+        self.assertTrue(hasattr(diagnostics_mod, "async_get_device_diagnostics"))
+
+        yuba_coord = make_coordinator(
+            const.DEVICE_SUBTYPE_YUBA,
+            "AABBCCDDEEFF_0820_Aircle-05-15",
+            "RB20VL1",
+            name="主卫浴霸",
+            data={"runM": 0x25, "lightSet": 0},
+        )
+        unsupported_coord = make_coordinator(
+            const.DEVICE_SUBTYPE_UNSUPPORTED,
+            "112233445566_0200_RC1",
+            "RC-01",
+            name="电饭煲",
+        )
+        acct = SimpleNamespace(
+            coordinators={
+                yuba_coord.device_id: yuba_coord,
+                unsupported_coord.device_id: unsupported_coord,
+            }
+        )
+        sensors = []
+        await sensor.async_setup_entry(acct, FakeEntry(), sensors.extend)
+
+        by_uid = {e.unique_id: e for e in sensors}
+        proto_yuba = by_uid["panasonic_AABBCCDDEEFF_0820_Aircle-05-15_protocol_diagnostics"]
+        comm_yuba = by_uid["panasonic_AABBCCDDEEFF_0820_Aircle-05-15_comm_diagnostics"]
+        proto_unsup = by_uid["panasonic_112233445566_0200_RC1_protocol_diagnostics"]
+
+        self.assertEqual(proto_yuba.entity_category, EntityCategory.DIAGNOSTIC)
+        self.assertEqual(comm_yuba.entity_category, EntityCategory.DIAGNOSTIC)
+        self.assertEqual(proto_yuba.native_value, "YUBA（协议已验证·待实机确认）")
+        self.assertEqual(proto_unsup.native_value, "暂未适配（品类 0200）")
+
+        self.assertEqual(comm_yuba.native_value, "等待首次轮询")
+        yuba_coord._last_status_ok = datetime(2026, 12, 14, 0, 0, tzinfo=timezone.utc)
+        self.assertEqual(comm_yuba.native_value, "正常")
+        yuba_coord._last_command_error = "cloud error\ncode 4102"
+        self.assertEqual(comm_yuba.native_value, "控制异常：cloud error code 4102")
+        yuba_coord._last_status_error = "timeout"
+        self.assertEqual(comm_yuba.native_value, "轮询异常：timeout")
+
 
 if __name__ == "__main__":
     unittest.main()

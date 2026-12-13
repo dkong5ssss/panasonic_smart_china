@@ -26,7 +26,9 @@
 
 ### 第一步：采集脱敏协议数据
 
-1. 运行只读脱敏诊断脚本，收集账号下设备信息：
+1. 采集脱敏协议数据（**推荐**使用 Home Assistant 集成内的一键诊断，无需安装任何工具）：
+   - 普通用户路径：在 HA「设置 → 设备与服务 → Panasonic Smart China」（或单台设备详情页）右上角 `⋮` 菜单中点击 **「下载诊断信息」**，把下载的脱敏 JSON 直接拖进 Issue。
+   - 开发者路径（需要字段级端点报告时）运行只读脱敏诊断脚本：
    ```bash
    PMS_USER='手机号' PMS_PASS='密码' python tools/probe_endpoints.py --report
    ```

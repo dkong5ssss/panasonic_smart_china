@@ -51,7 +51,11 @@ body:
     id: logs
     attributes:
       label: Relevant logs / 相关日志
-      description: 粘贴 Home Assistant 日志或脱敏诊断报告（务必去除账号、密码、SSID 和 token）。
+      description: |
+        推荐直接附上 Home Assistant「下载诊断信息」生成的脱敏 JSON：
+        1. 打开「设置 → 设备与服务 → Panasonic Smart China」（或对应设备详情页），点击右上角 `⋮` 菜单中的 **「下载诊断信息」**；
+        2. 下载的 JSON 已自动脱敏（不含账号、密码、SSID、token 与真实 MAC），直接附加即可。
+        也可粘贴 Home Assistant 日志（务必去除账号、密码、SSID 和 token）。
       render: text
   - type: textarea
     id: extra

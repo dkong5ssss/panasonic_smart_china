@@ -13,6 +13,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
+from homeassistant.helpers.entity import EntityCategory
 
 try:
     from homeassistant.const import UnitOfDensity, UnitOfRatio
@@ -194,6 +195,18 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 ):
                     added.add(identity)
                     entities.append(PanasonicDeclarativeSensor(coordinator, spec))
+
+            protocol_diag_id = (coordinator.device_id, "protocol_diagnostics")
+            comm_diag_id = (coordinator.device_id, "comm_diagnostics")
+            # Only real coordinators expose the diagnostics snapshot API;
+            # test fakes keep their historical exact entity counts.
+            if hasattr(coordinator, "diagnostics_snapshot"):
+                if protocol_diag_id not in added:
+                    added.add(protocol_diag_id)
+                    entities.append(PanasonicProtocolDiagnosticsSensor(coordinator))
+                if comm_diag_id not in added:
+                    added.add(comm_diag_id)
+                    entities.append(PanasonicCommDiagnosticsSensor(coordinator))
         if entities:
             async_add_entities(entities)
 
@@ -406,4 +419,92 @@ class PanasonicYubaRemainingTimeSensor(CoordinatorEntity, SensorEntity):
             "timeHourLeft": hour,
             "timeMinuteLeft": minute,
             "timeSet": self._int_field("timeSet"),
+        }
+
+
+class PanasonicProtocolDiagnosticsSensor(CoordinatorEntity, SensorEntity):
+    """Protocol & adaptation diagnostics card shown under the device's Diagnostics section."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:chip"
+    _attr_state_class = None
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_name = f"{coordinator.device_name} 协议与适配状态"
+        self._attr_unique_id = f"panasonic_{coordinator.device_id}_protocol_diagnostics"
+        self._attr_device_info = coordinator.ha_device_info
+
+    def _snapshot(self) -> dict:
+        snapshot = getattr(self.coordinator, "diagnostics_snapshot", None)
+        if snapshot is None:
+            return {}
+        return snapshot()
+
+    @property
+    def native_value(self) -> str:
+        snapshot = self._snapshot()
+        if not snapshot:
+            return "未知"
+        protocol = snapshot.get("protocol")
+        if protocol == "UNSUPPORTED":
+            category = snapshot.get("device_category")
+            return f"暂未适配（品类 {category}）" if category else "暂未适配"
+        return f"{protocol}（{snapshot.get('verification_label', '未知')}）"
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        snapshot = self._snapshot()
+        from .protocols.base import CATEGORY_LABELS
+
+        category = snapshot.get("device_category")
+        return {
+            "device_category": category,
+            "category_label": CATEGORY_LABELS.get(category),
+            "dev_sub_type_id": snapshot.get("dev_sub_type_id"),
+            "protocol": snapshot.get("protocol"),
+            "verification": snapshot.get("verification"),
+            "verification_label": snapshot.get("verification_label"),
+            "status_get_url": snapshot.get("status_get_url"),
+            "status_set_url": snapshot.get("status_set_url"),
+            "identity_placement": snapshot.get("identity_placement"),
+            "raw_status_field_count": snapshot.get("raw_status_field_count"),
+        }
+
+
+class PanasonicCommDiagnosticsSensor(CoordinatorEntity, SensorEntity):
+    """Polling & control health diagnostics card shown under the device's Diagnostics section."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:cloud-check"
+    _attr_state_class = None
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_name = f"{coordinator.device_name} 通信诊断"
+        self._attr_unique_id = f"panasonic_{coordinator.device_id}_comm_diagnostics"
+        self._attr_device_info = coordinator.ha_device_info
+
+    @property
+    def native_value(self) -> str:
+        status_error = getattr(self.coordinator, "last_status_error", None)
+        command_error = getattr(self.coordinator, "last_command_error", None)
+        if status_error:
+            compact = " ".join(str(status_error).split())[:120]
+            return f"轮询异常：{compact}"
+        if command_error:
+            compact = " ".join(str(command_error).split())[:120]
+            return f"控制异常：{compact}"
+        if getattr(self.coordinator, "last_status_ok", None):
+            return "正常"
+        return "等待首次轮询"
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        snapshot = getattr(self.coordinator, "diagnostics_snapshot", lambda: {})()
+        return {
+            "last_status_poll": snapshot.get("last_status_poll"),
+            "last_status_poll_error": snapshot.get("last_status_poll_error"),
+            "last_command": snapshot.get("last_command"),
+            "last_command_error": snapshot.get("last_command_error"),
         }
