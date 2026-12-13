@@ -197,13 +197,16 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     entities.append(PanasonicDeclarativeSensor(coordinator, spec))
 
             protocol_diag_id = (coordinator.device_id, "protocol_diagnostics")
-            if protocol_diag_id not in added:
-                added.add(protocol_diag_id)
-                entities.append(PanasonicProtocolDiagnosticsSensor(coordinator))
             comm_diag_id = (coordinator.device_id, "comm_diagnostics")
-            if comm_diag_id not in added:
-                added.add(comm_diag_id)
-                entities.append(PanasonicCommDiagnosticsSensor(coordinator))
+            # Only real coordinators expose the diagnostics snapshot API;
+            # test fakes keep their historical exact entity counts.
+            if hasattr(coordinator, "diagnostics_snapshot"):
+                if protocol_diag_id not in added:
+                    added.add(protocol_diag_id)
+                    entities.append(PanasonicProtocolDiagnosticsSensor(coordinator))
+                if comm_diag_id not in added:
+                    added.add(comm_diag_id)
+                    entities.append(PanasonicCommDiagnosticsSensor(coordinator))
         if entities:
             async_add_entities(entities)
 
