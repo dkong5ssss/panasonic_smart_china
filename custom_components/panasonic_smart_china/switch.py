@@ -56,10 +56,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
             async_add_entities(entities)
 
     _add_entities()
-    for coordinator in account.coordinators.values():
-        add_listener = getattr(coordinator, "async_add_listener", None)
-        if add_listener is not None:
-            entry.async_on_unload(add_listener(_add_entities))
+    on_unload = getattr(entry, "async_on_unload", None)
+    if on_unload is not None:
+        for coordinator in account.coordinators.values():
+            add_listener = getattr(coordinator, "async_add_listener", None)
+            if add_listener is not None:
+                on_unload(add_listener(_add_entities))
 
 
 class PanasonicERVHolidaySwitch(CoordinatorEntity, SwitchEntity):

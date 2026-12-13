@@ -108,12 +108,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         )
 
     def _get_clientsession(self):
-        """Return aiohttp session, honoring monkeypatches on compat ``erv`` module."""
-        erv_mod = sys.modules.get(f"{__package__}.erv")
-        if erv_mod is not None:
-            patched = getattr(erv_mod, "async_get_clientsession", None)
-            if patched is not None and patched is not _ORIG_GET_CLIENTSESSION:
-                return patched(self._hass)
+        """Return aiohttp client session (overridden in compat ``erv`` subclass)."""
         return async_get_clientsession(self._hass)
 
     def _apply_protocol(
@@ -946,12 +941,10 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 new_results.update(mapped)
                 json_data["results"] = new_results
 
-        aux_get_url = protocol.get("aux_get_url")
-        aux_sensor_keys = set(protocol.get("aux_sensor_keys", ()))
-        if aux_get_url and aux_sensor_keys:
+        if self._aux_get_url and self._aux_sensor_keys and protocol is self._protocol:
             aux = await self._request_status_aux(
-                aux_get_url,
-                aux_sensor_keys,
+                self._aux_get_url,
+                self._aux_sensor_keys,
                 protocol.get("status_request_id", 2),
             )
             if aux:

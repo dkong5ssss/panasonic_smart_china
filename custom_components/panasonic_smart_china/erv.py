@@ -3,7 +3,8 @@
 New code should import ``PanasonicDeviceCoordinator`` from ``.coordinator``.
 Existing tests and imports referencing ``erv.PanasonicERVCoordinator`` or
 patching ``erv.async_get_clientsession`` / ``erv.asyncio`` remain fully
-supported.
+supported even when ``_load_package_module`` loads ``erv.py`` multiple times
+across test files.
 """
 from __future__ import annotations
 
@@ -18,4 +19,9 @@ from .coordinator import (  # noqa: F401
 )
 from .tls import psmartcloud_fingerprint  # noqa: F401
 
-PanasonicERVCoordinator = PanasonicDeviceCoordinator
+
+class PanasonicERVCoordinator(PanasonicDeviceCoordinator):
+    """Backward-compatible subclass bound to this module's globals."""
+
+    def _get_clientsession(self):
+        return async_get_clientsession(self._hass)
