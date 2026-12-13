@@ -8,7 +8,7 @@ cloud session (``PanasonicAccountSession``).
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 import re
 import sys
@@ -277,19 +277,19 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
 
     @property
     def last_status_ok(self) -> datetime | None:
-        return self._last_status_ok
+        return getattr(self, "_last_status_ok", None)
 
     @property
     def last_status_error(self) -> str | None:
-        return self._last_status_error
+        return getattr(self, "_last_status_error", None)
 
     @property
     def last_command_ok(self) -> datetime | None:
-        return self._last_command_ok
+        return getattr(self, "_last_command_ok", None)
 
     @property
     def last_command_error(self) -> str | None:
-        return self._last_command_error
+        return getattr(self, "_last_command_error", None)
 
     def protocol_verification_label(self) -> str:
         """Human-readable verification status for the active protocol."""
@@ -305,6 +305,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
     def diagnostics_snapshot(self) -> dict:
         """Redacted per-device state snapshot for diagnostics downloads."""
         protocol = self._protocol or {}
+        last_status_ok = self.last_status_ok
+        last_command_ok = self.last_command_ok
         return {
             "device_id": self._device_id,
             "device_name": self._device_name,
@@ -319,13 +321,13 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             "status_set_url": getattr(self, "_url_set", None),
             "identity_placement": "top-level" if self._status_identity_top_level else "params",
             "last_status_poll": (
-                self._last_status_ok.isoformat() if self._last_status_ok else None
+                last_status_ok.isoformat() if last_status_ok else None
             ),
-            "last_status_poll_error": self._last_status_error,
+            "last_status_poll_error": self.last_status_error,
             "last_command": (
-                self._last_command_ok.isoformat() if self._last_command_ok else None
+                last_command_ok.isoformat() if last_command_ok else None
             ),
-            "last_command_error": self._last_command_error,
+            "last_command_error": self.last_command_error,
             "raw_status_field_count": len(self._last_params),
             "raw_status_all_field_count": len(self._last_status_all_raw),
             "cached_command_keys": sorted(
@@ -1311,13 +1313,13 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             raise
         if data is None:
             return self._last_params
-        self._last_status_ok = datetime.now()
+        self._last_status_ok = datetime.now(timezone.utc)
         self._last_status_error = None
         return data
 
     def _record_command_result(self, *, ok: bool, error: str = "") -> None:
         if ok:
-            self._last_command_ok = datetime.now()
+            self._last_command_ok = datetime.now(timezone.utc)
             self._last_command_error = None
         else:
             self._last_command_error = error[:500]

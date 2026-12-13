@@ -490,9 +490,11 @@ class PanasonicCommDiagnosticsSensor(CoordinatorEntity, SensorEntity):
         status_error = getattr(self.coordinator, "last_status_error", None)
         command_error = getattr(self.coordinator, "last_command_error", None)
         if status_error:
-            return f"轮询异常：{status_error[:120]}"
+            compact = " ".join(str(status_error).split())[:120]
+            return f"轮询异常：{compact}"
         if command_error:
-            return f"控制异常：{command_error[:120]}"
+            compact = " ".join(str(command_error).split())[:120]
+            return f"控制异常：{compact}"
         if getattr(self.coordinator, "last_status_ok", None):
             return "正常"
         return "等待首次轮询"
