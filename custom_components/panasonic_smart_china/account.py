@@ -127,6 +127,11 @@ class PanasonicAccountSession:
         self.hass.config_entries.async_update_entry(self.entry, data=data)
 
 
+def get_account(hass: HomeAssistant, entry: ConfigEntry) -> "PanasonicAccount":
+    """Return the runtime account container stored by the integration setup."""
+    return hass.data[DOMAIN][entry.entry_id]
+
+
 class PanasonicAccount:
     """Runtime container: shared session + per-device coordinators."""
 

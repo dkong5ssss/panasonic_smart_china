@@ -7,9 +7,12 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢提供新设备适配信息！在提交前，请尽量在仓库根目录运行只读脱敏诊断脚本收集协议信息：
-        `PMS_USER='手机号' PMS_PASS='密码' python tools/probe_endpoints.py --report`
-        脚本会自动隐藏账号、密码、SSID、token 和设备 MAC，生成的 JSON 可直接附加在下方。
+        感谢提供新设备适配信息！提交前请附上脱敏诊断数据，**推荐直接使用 Home Assistant 集成内的一键诊断**（无需安装任何工具）：
+
+        1. 打开「设置 → 设备与服务 → Panasonic Smart China」（或单台设备详情页），点击右上角 `⋮` 菜单中的 **「下载诊断信息」**；
+        2. 浏览器下载的 JSON 已自动脱敏（手机号、密码、SSID、usrId、token 与真实 MAC 均不可见），并包含云端全量绑定设备清单、各设备只读端点探测与官方 Web 控制页可达性，直接附加到下方即可。
+
+        > 面向开发者的可选进阶工具：`PMS_USER='手机号' PMS_PASS='密码' python tools/probe_endpoints.py --report` 可输出字段级端点报告。
   - type: input
     id: model
     attributes:
@@ -46,5 +49,5 @@ body:
     id: report
     attributes:
       label: Redacted diagnostic report / 脱敏诊断报告
-      description: 粘贴 `endpoint_report_*.json` 或抓包字段（务必确认不含 SSID / token / 手机号 / 密码）
+      description: 粘贴或附加 HA「下载诊断信息」生成的 JSON（已自动脱敏），或 `endpoint_report_*.json` / 抓包字段（务必确认不含 SSID / token / 手机号 / 密码）
       render: json
