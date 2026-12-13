@@ -2,18 +2,18 @@
   "config": {
     "step": {
       "user": {
-        "title": "Sign in to Panasonic account",
-        "description": "Enter the credentials for your Panasonic Smart app account (China mainland). One integration entry is created per account; every ERV device on that account shares the same login session.",
+        "title": "Sign in to Panasonic Smart China account",
+        "description": "Enter the credentials for your Panasonic Smart app account (China mainland). One integration entry is created per account; every Panasonic smart appliance on that account shares the same login session.",
         "data": {
           "username": "Phone number",
           "password": "Password"
         }
       },
       "devices": {
-        "title": "Select ERV devices",
-        "description": "Choose one or more Panasonic ERV devices to control from this account. You can add or remove devices later from the integration options.",
+        "title": "Select Panasonic devices",
+        "description": "Choose one or more Panasonic smart appliances to add from this account. Unsupported categories are unchecked by default. You can add or remove devices later from the integration options.",
         "data": {
-          "devices": "ERV devices"
+          "devices": "Devices"
         }
       },
       "reauth_confirm": {
@@ -27,38 +27,40 @@
     "error": {
       "cannot_connect": "Login failed: check your account credentials or network connection",
       "no_devices_found": "No devices found: verify that devices are bound to this account",
-      "no_supported_devices_found": "No supported ERV devices found: only 0800/0850 category SmallERV and MidERV devices are currently supported",
+      "no_supported_devices_found": "No supported Panasonic Smart China devices found on this account",
       "token_generation_failed": "Token generation failed: the device ID format is invalid",
-      "no_devices_selected": "Select at least one ERV device"
+      "no_devices_selected": "Select at least one device"
     },
     "abort": {
       "already_configured": "This Panasonic account is already configured. Use Configure to add or remove devices.",
-      "reauth_successful": "Re-authentication successful"
+      "reauth_successful": "Re-authentication successful",
+      "no_devices_found": "No devices bound to this Panasonic account",
+      "no_supported_devices_found": "No supported Panasonic Smart China devices found on this account"
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "ERV devices on this account",
-        "description": "Select the ERV devices Home Assistant should control. Unchecked devices are removed from this integration.",
+        "title": "Devices on this account",
+        "description": "Select the Panasonic smart appliances Home Assistant should manage. Unchecked devices are removed from this integration.",
         "data": {
-          "devices": "ERV devices"
+          "devices": "Devices"
         }
       }
     },
     "error": {
       "cannot_connect": "Could not load the device list: the Panasonic session may have expired. Try again, or re-authenticate the integration.",
-      "no_devices_selected": "Select at least one ERV device",
+      "no_devices_selected": "Select at least one device",
       "token_generation_failed": "Token generation failed: the device ID format is invalid"
     },
     "abort": {
-      "no_supported_devices_found": "No supported ERV devices found on this account"
+      "no_supported_devices_found": "No supported devices found on this account"
     }
   },
   "entity": {
     "fan": {
       "panasonic_erv": {
-        "name": "Panasonic ERV"
+        "name": "Panasonic Fan"
       }
     }
   }

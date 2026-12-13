@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a new feature or device capability
+description: Suggest a new feature or improvement for Panasonic Smart China
 title: "[Feature] "
 labels:
   - enhancement
@@ -7,17 +7,17 @@ body:
   - type: textarea
     id: request
     attributes:
-      label: Feature description
-      description: Describe the feature or device capability you want to add
+      label: Feature description / 功能建议
+      description: 描述希望新增的功能或交互改进
     validations:
       required: true
   - type: textarea
     id: context
     attributes:
-      label: Context
-      description: Include model numbers, device subtype, packet captures, API responses, or screenshots if available
+      label: Context / 背景信息
+      description: 涉及的设备品类、型号、子类型、抓包数据或界面截图
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives considered
-      description: Describe any workaround or alternative approach you have already tried
+      label: Alternatives considered / 替代方案
+      description: 你目前是否已有临时替代方式

@@ -1,12 +1,185 @@
-import logging
+"""Climate platform for Panasonic Smart China category 0900 AC devices.
 
-_LOGGER = logging.getLogger(__name__)
+Supports both:
+- Ducted / central AC controllers (``ACDevGetStatusInfoAW`` / ``ACDevSetStatusInfoAW``)
+- 2024 AirconCommon split room AC units (``ACDevGetStatusInfoAW`` /
+  ``ACDevSetStatusNewProtocol`` with inverted ASCII runStatus and mode/fan codes)
+
+Non-climate devices (ERV, YUBA, purifiers, fridges, laundry, etc.) are
+silently skipped without deprecation warnings.
+"""
+from __future__ import annotations
+
+from homeassistant.components.climate import (
+    ClimateEntity,
+    ClimateEntityFeature,
+    HVACMode,
+)
+from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from . import get_account
+
+_STR_TO_HVAC = {
+    "off": HVACMode.OFF,
+    "auto": HVACMode.AUTO,
+    "cool": HVACMode.COOL,
+    "heat": HVACMode.HEAT,
+    "dry": HVACMode.DRY,
+    "fan_only": HVACMode.FAN_ONLY,
+}
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    """Compatibility shim for old climate-based installs."""
-    _LOGGER.warning(
-        "The climate platform for panasonic_smart_china is deprecated. "
-        "This build only exposes fan entities for ERV devices."
-    )
-    return
+    """Set up Panasonic Smart China climate entities for category 0900 AC units."""
+    account = get_account(hass, entry)
+    entities = [
+        PanasonicClimateEntity(coordinator)
+        for coordinator in account.coordinators.values()
+        if coordinator.climate_spec is not None
+    ]
+    if entities:
+        async_add_entities(entities)
+
+
+class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
+    """Panasonic Smart China AC climate entity (ducted & split AC)."""
+
+    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _enable_turn_on_off_backwards_compatibility = False
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator)
+        spec = coordinator.climate_spec
+        self._spec = spec
+        self._attr_name = coordinator.device_name
+        self._attr_unique_id = f"panasonic_{coordinator.device_id}_climate"
+        self._attr_device_info = coordinator.ha_device_info
+        self._attr_min_temp = spec.min_temp
+        self._attr_max_temp = spec.max_temp
+        self._attr_target_temperature_step = spec.temp_step
+        self._attr_hvac_modes = [HVACMode.OFF] + [
+            _STR_TO_HVAC[mode]
+            for mode in spec.hvac_to_wire
+            if mode in _STR_TO_HVAC
+        ]
+        self._attr_fan_modes = list(spec.fan_to_wire.keys())
+        features = (
+            ClimateEntityFeature.TARGET_TEMPERATURE
+            | ClimateEntityFeature.TURN_ON
+            | ClimateEntityFeature.TURN_OFF
+        )
+        if self._attr_fan_modes:
+            features |= ClimateEntityFeature.FAN_MODE
+        self._attr_supported_features = features
+
+    def _int_field(self, key: str) -> int | None:
+        raw = self.coordinator.field_value(key)
+        if raw in (None, ""):
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
+    def _is_power_on(self) -> bool:
+        return self._int_field(self._spec.power_field) == self._spec.power_on_value
+
+    def _with_extra(self, changes: dict) -> dict:
+        if self._spec.command_extra:
+            return {**self._spec.command_extra, **changes}
+        return changes
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.last_update_success
+
+    @property
+    def current_temperature(self) -> float | None:
+        for key in self._spec.current_temp_keys:
+            val = self._int_field(key)
+            if val is None or val in (127, 255, 65535):
+                continue
+            return round(val / self._spec.temp_scale, 1)
+        return None
+
+    @property
+    def target_temperature(self) -> float | None:
+        val = self._int_field(self._spec.temp_field)
+        if val is None or val in (255, 65535):
+            return None
+        return round(val / self._spec.temp_scale, 1)
+
+    @property
+    def hvac_mode(self) -> HVACMode:
+        if not self._is_power_on():
+            return HVACMode.OFF
+        wire_mode = self._int_field(self._spec.mode_field)
+        mode_str = self._spec.wire_to_hvac.get(wire_mode)
+        if mode_str and mode_str in _STR_TO_HVAC:
+            return _STR_TO_HVAC[mode_str]
+        return _STR_TO_HVAC.get(self._spec.default_hvac_mode, HVACMode.COOL)
+
+    @property
+    def fan_mode(self) -> str | None:
+        if (
+            self._spec.mute_field
+            and self._spec.mute_fan_mode
+            and self._int_field(self._spec.mute_field) == self._spec.mute_on_value
+        ):
+            return self._spec.mute_fan_mode
+        wire_fan = self._int_field(self._spec.fan_field)
+        return self._spec.wire_to_fan.get(wire_fan)
+
+    async def async_turn_on(self) -> None:
+        default_wire = self._spec.hvac_to_wire.get(self._spec.default_hvac_mode)
+        changes = {self._spec.power_field: self._spec.power_on_value}
+        if default_wire is not None and self._int_field(self._spec.mode_field) is None:
+            changes[self._spec.mode_field] = default_wire
+        await self.coordinator.async_set_fields(self._with_extra(changes))
+
+    async def async_turn_off(self) -> None:
+        await self.coordinator.async_set_fields(
+            self._with_extra({self._spec.power_field: self._spec.power_off_value})
+        )
+
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        if hvac_mode == HVACMode.OFF:
+            await self.async_turn_off()
+            return
+        wire_mode = self._spec.hvac_to_wire.get(hvac_mode.value)
+        if wire_mode is None:
+            return
+        await self.coordinator.async_set_fields(
+            self._with_extra(
+                {
+                    self._spec.power_field: self._spec.power_on_value,
+                    self._spec.mode_field: wire_mode,
+                }
+            )
+        )
+
+    async def async_set_temperature(self, **kwargs) -> None:
+        temperature = kwargs.get(ATTR_TEMPERATURE)
+        if temperature is None:
+            return
+        # Guard against polluting stored target temperature while powered off.
+        if not self._is_power_on():
+            return
+        wire_temp = int(round(float(temperature) * self._spec.temp_scale))
+        await self.coordinator.async_set_fields(
+            self._with_extra({self._spec.temp_field: wire_temp})
+        )
+
+    async def async_set_fan_mode(self, fan_mode: str) -> None:
+        overrides = (self._spec.fan_payload_overrides or {}).get(fan_mode)
+        if overrides:
+            await self.coordinator.async_set_fields(self._with_extra(dict(overrides)))
+            return
+        wire_fan = self._spec.fan_to_wire.get(fan_mode)
+        if wire_fan is None:
+            return
+        changes = {self._spec.fan_field: wire_fan}
+        if self._spec.mute_field:
+            changes[self._spec.mute_field] = 0
+        await self.coordinator.async_set_fields(self._with_extra(changes))

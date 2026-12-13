@@ -1,3 +1,6 @@
+"""Config & options flow for Panasonic Smart China multi-appliance integration."""
+from __future__ import annotations
+
 import hashlib
 import logging
 import re
@@ -15,6 +18,7 @@ from .account_data import (
 )
 from .api import authenticate, list_bound_devices
 from .const import (
+    CATEGORY_LABELS,
     CONF_DEVICE_NAME,
     CONF_DEVICE_SUBTYPE,
     CONF_DEVICES,
@@ -25,9 +29,14 @@ from .const import (
     CONF_TOKEN,
     CONF_USR_ID,
     DEVICE_SUBTYPE_AUTO,
+    DEVICE_SUBTYPE_UNSUPPORTED,
     DOMAIN,
     PROTOCOL_SIGNATURES,
     SUPPORTED_ERV_DEVICE_HINTS,
+    SUPPORTED_PROTOCOLS,
+    VERIFICATION_LIVE,
+    detect_device_subtype,
+    extract_device_category,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,10 +45,15 @@ HEX_128_RE = re.compile(r"^[0-9a-fA-F]{128}$")
 
 
 class PanasonicDiscoveryMixin:
-    """Shared token generation and subtype inference for config/options."""
+    """Shared token generation and data-driven protocol inference."""
 
     def _generate_token(self, device_id):
-        """Generate the Panasonic device token from the front-end JS logic."""
+        """Generate the Panasonic device token from the front-end JS logic.
+
+        NOTE: ``suffix`` MUST preserve its original character case (e.g.
+        ``Fridge-42``, ``Aircle-05-15``); upper-casing the suffix breaks cloud
+        token authentication for refrigerators and Aircle devices.
+        """
         try:
             parts = str(device_id).split("_")
             if len(parts) != 3:
@@ -122,54 +136,38 @@ class PanasonicDiscoveryMixin:
         )
 
     def _get_device_subtype(self, device_id: str, info: dict | None) -> str:
-        """Infer the ERV subtype from device data.
-
-        Pure data-driven inference, no hard-coded model lists:
-          1. devSubTypeId from the Panasonic cloud (authoritative) matched by
-             supported prefix (e.g. LD5C, MIDERV02, SMALLERV03).
-          2. statusAll field signature matched against PROTOCOL_SIGNATURES.
-          3. Fall back to AUTO so the device is still configurable; the
-             runtime probe loop converges on the real protocol and persists it.
-        """
-        if info:
-            subtype = str(info.get("devSubTypeId", "")).upper()
-            matched_subtype = self._match_supported_subtype(subtype)
-            if matched_subtype:
-                return matched_subtype
-
-            matched_subtype = self._match_protocol_signature(info)
-            if matched_subtype:
-                return matched_subtype
-
-        upper_device_id = str(device_id).upper()
-        matched_subtype = self._match_supported_subtype(upper_device_id)
-        if matched_subtype:
-            return matched_subtype
-
-        return DEVICE_SUBTYPE_AUTO
+        """Infer the appliance protocol subtype using category-first 3-tier matching."""
+        return detect_device_subtype(device_id, info)
 
     def _match_supported_subtype(self, value: str) -> str | None:
-        """Normalize vendor subtype variants such as SMALLERV03 and MIDERV02."""
+        """Legacy helper retained for compatibility with ERV unit tests."""
+        upper = value.upper()
         for supported_subtype in sorted(
             SUPPORTED_ERV_DEVICE_HINTS,
             key=len,
             reverse=True,
         ):
-            if value.startswith(supported_subtype):
+            if upper.startswith(supported_subtype):
                 return supported_subtype
         return None
 
     def _match_protocol_signature(self, info: dict) -> str | None:
-        """Match device metadata against the protocol signature table."""
+        """Legacy helper retained for compatibility with signature unit tests."""
         candidate_dicts = [info]
-
         status_all = info.get("statusAll")
         if isinstance(status_all, dict):
             candidate_dicts.append(status_all)
 
         best_subtype: str | None = None
         best_score = 0
+        sub_type_id = str(info.get("devSubTypeId", "")).upper()
         for subtype, signature_keys in PROTOCOL_SIGNATURES.items():
+            protocol = SUPPORTED_PROTOCOLS.get(subtype, {})
+            prefixes = protocol.get("dev_sub_type_prefixes")
+            if prefixes and not any(
+                sub_type_id.startswith(prefix) for prefix in prefixes
+            ):
+                continue
             score = max(
                 sum(1 for key in signature_keys if key in candidate)
                 for candidate in candidate_dicts
@@ -181,17 +179,43 @@ class PanasonicDiscoveryMixin:
         return best_subtype if best_score >= 2 else None
 
     def _device_choice_label(self, device_id: str, info: dict) -> str:
-        name = info.get("deviceName") or info.get("devName") or "Panasonic ERV"
+        name = info.get("deviceName") or info.get("devName") or "Panasonic Device"
+        category = extract_device_category(device_id)
+        cat_label = CATEGORY_LABELS.get(category or "", f"品类 {category}" if category else "")
         subtype = self._get_device_subtype(device_id, info)
+
+        if subtype == DEVICE_SUBTYPE_UNSUPPORTED:
+            tag = f"{cat_label} · 暂未适配/仅诊断" if cat_label else "暂未适配/仅诊断"
+            return f"{name} ({device_id}) [{tag}]"
         if subtype == DEVICE_SUBTYPE_AUTO:
-            return f"{name} ({device_id}) [自动识别]"
-        return f"{name} ({device_id})"
+            tag = f"{cat_label} · 自动识别" if cat_label else "自动识别"
+            return f"{name} ({device_id}) [{tag}]"
+
+        proto = SUPPORTED_PROTOCOLS.get(subtype, {})
+        proto_label = proto.get("label", subtype)
+        if proto.get("verification") != VERIFICATION_LIVE:
+            tag = (
+                f"{cat_label} · {proto_label} · 待实机验证"
+                if cat_label
+                else f"{proto_label} · 待实机验证"
+            )
+        else:
+            tag = f"{cat_label} · {proto_label}" if cat_label else proto_label
+        return f"{name} ({device_id}) [{tag}]"
 
     def _available_device_labels(self, devices: dict) -> dict[str, str]:
         return {
             device_id: self._device_choice_label(device_id, info)
             for device_id, info in devices.items()
         }
+
+    def _default_selected_device_ids(self, devices: dict) -> list[str]:
+        """Pre-select supported devices only; leave unsupported categories unchecked."""
+        return [
+            device_id
+            for device_id, info in devices.items()
+            if self._get_device_subtype(device_id, info) != DEVICE_SUBTYPE_UNSUPPORTED
+        ]
 
     def _build_device_records(self, selected_ids: list[str], cloud_devices: dict) -> dict:
         records = {}
@@ -267,7 +291,7 @@ class PanasonicConfigFlow(
         )
 
     async def async_step_devices(self, user_input=None):
-        """Select one or more ERV devices on this account."""
+        """Select one or more Panasonic smart appliances on this account."""
         errors = {}
         labels = self._available_device_labels(self._devices)
         if not labels:
@@ -296,12 +320,13 @@ class PanasonicConfigFlow(
                     },
                 )
 
+        default_ids = self._default_selected_device_ids(self._devices)
         return self.async_show_form(
             step_id="devices",
             data_schema=vol.Schema(
                 {
                     vol.Required(
-                        CONF_DEVICES, default=list(labels.keys())
+                        CONF_DEVICES, default=default_ids
                     ): cv.multi_select(labels),
                 }
             ),
@@ -355,7 +380,7 @@ class PanasonicConfigFlow(
 
 
 class PanasonicOptionsFlow(PanasonicDiscoveryMixin, config_entries.OptionsFlow):
-    """Add or remove ERV devices on an existing account entry."""
+    """Add or remove Panasonic smart appliances on an existing account entry."""
 
     def __init__(self) -> None:
         self._config_entry: config_entries.ConfigEntry | None = None
@@ -383,7 +408,7 @@ class PanasonicOptionsFlow(PanasonicDiscoveryMixin, config_entries.OptionsFlow):
         current_ids = list((entry.data.get(CONF_DEVICES) or {}).keys())
         default_ids = [device_id for device_id in current_ids if device_id in labels]
         if not default_ids:
-            default_ids = list(labels.keys())
+            default_ids = self._default_selected_device_ids(self._cloud_devices)
 
         if user_input is not None and not errors:
             selected = user_input.get(CONF_DEVICES) or []

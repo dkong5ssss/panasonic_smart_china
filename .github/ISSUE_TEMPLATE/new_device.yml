@@ -1,0 +1,50 @@
+name: New device support / 新设备适配申请
+description: Request support for a Panasonic Smart China appliance model or category
+title: "[Device] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提供新设备适配信息！在提交前，请尽量在仓库根目录运行只读脱敏诊断脚本收集协议信息：
+        `PMS_USER='手机号' PMS_PASS='密码' python tools/probe_endpoints.py --report`
+        脚本会自动隐藏账号、密码、SSID、token 和设备 MAC，生成的 JSON 可直接附加在下方。
+  - type: input
+    id: model
+    attributes:
+      label: Appliance model / 销售型号
+      description: 例如 FY-35ZJD2C、FV-54BA1C、CS-J9AKT10、NR-W461BF-TC
+    validations:
+      required: true
+  - type: input
+    id: category_subtype
+    attributes:
+      label: Category & devSubTypeId / 品类代号与云端子类型
+      description: 从 deviceId 中段获取 4 位品类代号（如 0800 / 0810 / 0820 / 0840 / 0900 / 0100 / 0600），以及 devSubTypeId
+    validations:
+      required: true
+  - type: dropdown
+    id: web_page
+    attributes:
+      label: Official web control page / 是否有官方 Web 控制页
+      description: 可通过 `python tools/get_web_url.py --probe` 检查（切勿粘贴包含 SSID 的完整链接）
+      options:
+        - 有官方 Web 控制页 (HTTP 200)
+        - 无官方 Web 控制页 (HTTP 404)
+        - 尚未测试
+    validations:
+      required: true
+  - type: textarea
+    id: features
+    attributes:
+      label: Expected controls & sensors / 期望支持的控制与传感器
+      description: 列出手机 App 中该设备支持的功能（开关、模式、档位、温度、定时、传感器等）
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Redacted diagnostic report / 脱敏诊断报告
+      description: 粘贴 `endpoint_report_*.json` 或抓包字段（务必确认不含 SSID / token / 手机号 / 密码）
+      render: json

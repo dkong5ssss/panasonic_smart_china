@@ -1,38 +1,60 @@
 name: Bug report
-description: Report a reproducible problem with the integration
+description: Report a reproducible problem with Panasonic Smart China
 title: "[Bug] "
 labels:
   - bug
 body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Appliance category / 设备品类
+      options:
+        - 新风 / ERV (0800 / 0850)
+        - 风暖浴霸 (0820)
+        - 空气净化器 (0810 / 0830)
+        - 加湿器 (0840)
+        - 空调 / 风管机 (0900)
+        - 冰箱 (0100)
+        - 洗衣机 / 烘护干衣机 / 投放旋钮 (0600 / 0610 / 0630)
+        - 其他品类 (Other)
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Device model & devSubTypeId / 设备型号与子类型
+      description: 例如 FV-09ZVDH1C / ERV-01、FV-JDBQVL2 / Aircle-05-15、Fridge-42
+    validations:
+      required: true
   - type: textarea
     id: description
     attributes:
-      label: Problem description
-      description: What happened and what did you expect to happen?
+      label: Problem description / 问题描述
+      description: 实际现象与预期行为是什么？（例如状态能读但控制无反应、数值异常等）
     validations:
       required: true
   - type: input
     id: integration_version
     attributes:
-      label: Integration version
-      description: For example 1.3.1
+      label: Integration version / 集成版本
+      description: 例如 2.0.0
     validations:
       required: true
   - type: input
     id: home_assistant_version
     attributes:
-      label: Home Assistant version
-      description: For example 2026.4.2
+      label: Home Assistant version / HA 版本
+      description: 例如 2026.12.1
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: Relevant logs
-      description: Paste the related Home Assistant logs here. Remove tokens and other secrets before posting.
+      label: Relevant logs / 相关日志
+      description: 粘贴 Home Assistant 日志或脱敏诊断报告（务必去除账号、密码、SSID 和 token）。
       render: text
   - type: textarea
     id: extra
     attributes:
-      label: Additional context
-      description: Device type, `deviceId`, `devSubTypeId`, or any packet captures that help reproduce the issue
+      label: Additional context / 补充信息
+      description: 运行 `python tools/probe_endpoints.py --report` 生成的脱敏 JSON 报告，或抓包信息

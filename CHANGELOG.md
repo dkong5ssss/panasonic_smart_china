@@ -1,10 +1,23 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
-- **新增 `smallErvSec` 协议（FV-25ZM2C 二代小型新风）**。云端没有 `ADevGetStatusSmallErvSec` 端点；这台机器在 DCERV 端点上返回完整 DCERV 字段表，所以以前运行时探测总是把它判成 DCERV，风量按 DCERV 的 0/1 两档解释：读回时低风（`airVo=1`）显示成高风，写入只会发 0 或 1，调不到这台机器的高风（3）；还会多出一批 DCERV 专属实体（传感器读数都是 127/255/65535 哨兵值）。现在按 `devSubTypeId` 固定协议：读写仍走 DCERV 端点，风量按 1=低 / 3=高，没有运行模式，传感器只保留室内温度和三个滤网剩余小时。
-- **固定协议机制**：协议表新增 `pin_by_dev_sub_type`，配合 `dev_sub_type_prefixes` 使用。命中的设备只请求这一个协议，不参与打分探测；其他设备也不会探测到它。已被判成 DCERV / SmallERV 的旧条目第一次轮询就迁移并写回配置，不用删掉集成重加。旧版本建出的 DCERV 专属实体会变成不可用，可以在实体列表里手动删除。
-- 其他协议不受影响。
+- **项目更名与全品类升级**：仓库与集成名称由 `Panasonic Smart China ERV`（`dkong5ssss/panasonic_smart_china_erv`）正式升级为 **`Panasonic Smart China`（`dkong5ssss/panasonic_smart_china`）**，面向中国大陆区「松下智能家电」App 全品类设备。
+  - **存量用户零破坏升级**：集成 `domain`（`panasonic_smart_china`）、账号级条目与全部既有新风实体的 `unique_id` 保持不变，通过 HACS 直接更新即可，无需删除重配。
+- **全品类模块化架构重构**：
+  - 将原单文件 `const.py` / `erv.py` 拆分为纯标准库分品类协议包 `protocols/`（`base.py`、`erv.py`、`yuba.py`、`purifier.py`、`humidifier.py`、`ac.py`、`fridge.py`、`laundry.py`）与通用多品类协调器 `coordinator.py`（保留 `erv.py` 向后兼容导出）。
+  - 实现按 `category（deviceId 中段）→ devSubTypeId 前缀 → statusAll 签名` 三级识别，彻底防止跨品类误判（如 `0820` 浴霸与 `0830`/`0840` 共用 `Aircle-*` 前缀）。
+  - 暂未适配的品类在配置流中标注「暂未适配/仅诊断」并默认不勾选，不再错误回落到 `SmallERV` 或创建假风扇实体。
+  - 正式启用 `climate` 平台（移除旧版弃用告警），并新增 `humidifier`、`number`、`binary_sensor`、`button` 平台，共覆盖 10 个 HA 实体平台。
+- **新增与扩展全品类协议支持（覆盖 10 个松下云端品类代号）**：
+  - **新风 / ERV（`0800` / `0850`）**：合入 `smallErvSec`（FV-25ZM2C，PR #15，感谢 `@rex-zsd`）及按 `devSubTypeId` 固定协议机制；新增 `LD5C-X`（FY-15/25/35ZDP1CX，读 `ADevGetStatusInfoLD5CX`、写 `ADevSetStatusInfoLD5C`，含严寒模式）。
+  - **风暖浴霸（`0820`，Refs #16）**：新增 `YUBA`（FV-RB20VL1 / FV-JDBQVL2 等，支持照明 `light` 单字段控制、运行模式 `select`、按模式限定的定时 `select`、故障 F 码与定时剩余时间 `sensor`）与 `YUBA_54BA1C`（FV-54BA1C，含 24h 换气、除菌、一键智能等模式）。
+  - **空气净化器与气候站（`0810` / `0830`）**：新增 `PXP60C`（F-PXP60C / F-63C8PX）与 `VXR110C`（F-VXR110C / F-113C8VX，含加湿、PM2.5、室内湿度、纳诺怡反转逻辑与 4 档风量），以及实验性 `0830`（`NeedsAP`）。
+  - **加湿器（`0840`）**：新增 `HUMIDIFIER_0840`（FE-Z16C，支持 `humidifier` 目标湿度 40–80%、档位 `select`、儿童锁/除菌/灯光 `switch` 及湿度/水位/滤网 `sensor`）。
+  - **空调 / 风管机 / 分体空调（`0900`）**：新增风管机 `AC_DUCTED_0900`（CZ-RD501DW2 等，`ACDev*InfoAW`）与 2024 分体机 `AC_SPLIT_0900`（`AirconCommon`，`ACDevSetStatusNewProtocol`，ASCII 枚举码、反转 `runStatus`、扫风/场景与辅助开关/传感器）。
+  - **冰箱（`0100`）**：新增 `FRIDGE_0100`（W472 / Fridge-42 / 43 / 55 / NR-W461BF-TC，`FDevGetStatusInfo` / `FDevSetStatusInfo`，支持温区温度 `sensor` 与 `number`、变温室保鲜档位 `select`、快捷模式 `switch` 与门磁/报警 `binary_sensor`）。
+  - **洗衣机 / 烘护干衣机 / 智能投放旋钮（`0600` / `0610` / `0630`）**：新增 `WASHER_0600`、`DRYER_0610`（`WDevGetStatusInfoBD158` / `WDevSetStatusInfoCommon` 完整快照下发）与 `KNOB_0630`（`WDevGetKnobStatus` / `WDevSetKnobStatus`）。
+- **全品类诊断工具与文档升级**：`tools/probe_endpoints.py` 升级为默认扫描账号下全部品类设备（含按品类自动选择 GET 端点、顶层/嵌套身份适配与官方 Web 控制页可达性探测，全程脱敏）；重写 `README.md`、`info.md`、中英文翻译、Issue 模板并新增 `CONTRIBUTING.md`。
 
 ## 1.11.0
 

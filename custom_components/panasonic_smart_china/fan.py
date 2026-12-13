@@ -1,3 +1,6 @@
+"""Fan platform for Panasonic Smart China ERV and air purifier devices."""
+from __future__ import annotations
+
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -5,18 +8,19 @@ from . import get_account
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    """Set up Panasonic ERV fan entities."""
+    """Set up Panasonic fan entities (ERV & air purifiers)."""
     account = get_account(hass, entry)
     async_add_entities(
         [
             PanasonicERVEntity(coordinator)
             for coordinator in account.coordinators.values()
+            if coordinator.supports_fan_entity
         ]
     )
 
 
 class PanasonicERVEntity(CoordinatorEntity, FanEntity):
-    """Panasonic Smart China ERV fan entity."""
+    """Panasonic Smart China fan entity (ERV and air purifiers)."""
 
     def __init__(self, coordinator) -> None:
         super().__init__(coordinator)
@@ -66,20 +70,20 @@ class PanasonicERVEntity(CoordinatorEntity, FanEntity):
         await self.coordinator.async_request_refresh()
 
     async def async_turn_on(self, percentage=None, preset_mode=None, **kwargs) -> None:
-        """Turn the ERV on, optionally selecting speed and run mode."""
+        """Turn the device on, optionally selecting speed and run mode."""
         await self.coordinator.async_turn_on(
             percentage=percentage,
             preset_mode=preset_mode,
         )
 
     async def async_turn_off(self, **kwargs) -> None:
-        """Turn the ERV off."""
+        """Turn the device off."""
         await self.coordinator.async_turn_off()
 
     async def async_set_percentage(self, percentage: int) -> None:
-        """Set ERV air volume using HA percentage semantics."""
+        """Set air volume using HA percentage semantics."""
         await self.coordinator.async_set_percentage(percentage)
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        """Set ERV run mode using HA preset modes."""
+        """Set run mode using HA preset modes."""
         await self.coordinator.async_set_preset_mode(preset_mode)

@@ -1,0 +1,1268 @@
+"""Generic multi-appliance coordinator for Panasonic Smart China cloud devices.
+
+One ``PanasonicDeviceCoordinator`` manages one physical appliance (ERV,
+bathroom heater, air purifier, humidifier, air conditioner, refrigerator,
+washer/dryer, or smart dosing knob) while sharing the parent account's single
+cloud session (``PanasonicAccountSession``).
+"""
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+import logging
+import re
+import sys
+from typing import Any
+from urllib.parse import quote
+
+import async_timeout
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+
+from .account import PanasonicAccountSession
+from .const import (
+    AUTH_ERROR_CODES,
+    CONF_DEVICE_ID,
+    CONF_DEVICE_NAME,
+    CONF_DEVICE_SUBTYPE,
+    CONF_DEV_SUB_TYPE_ID,
+    CONF_DEVICES,
+    CONF_TOKEN,
+    CONF_USR_ID,
+    DEFAULT_LD6C_PARAMS,
+    DEVICE_SUBTYPE_AUTO,
+    DEVICE_SUBTYPE_SMALL_ERV,
+    DEVICE_SUBTYPE_UNSUPPORTED,
+    DOMAIN,
+    ERV_CATEGORIES,
+    LD6C_SAFE_CONTROL_KEYS,
+    SUPPORTED_PROTOCOLS,
+    extract_device_category,
+    protocols_for_category,
+)
+from .tls import psmartcloud_fingerprint
+
+_LOGGER = logging.getLogger(__name__)
+_ORIG_GET_CLIENTSESSION = async_get_clientsession
+
+POLLING_INTERVAL = timedelta(seconds=30)
+COMMAND_REFRESH_DELAY = 5
+
+URL_GET_DEV = "https://app.psmartcloud.com/App/UsrGetBindDevInfo"
+
+_UNSUPPORTED_PROTOCOL: dict[str, Any] = {
+    "label": "Unsupported",
+    "categories": frozenset(),
+    "get_url": "",
+    "set_url": "",
+    "default_params": {},
+    "control_params": {},
+    "merge_current_status_for_control": False,
+    "single_field_commands": True,
+    "safe_control_keys": [],
+    "preset_to_air_volume": {},
+    "air_volume_to_preset": {},
+    "air_volume_steps": [],
+    "run_mode_to_option": {},
+    "option_to_run_mode": {},
+    "extra_selects": (),
+    "supports_fan_entity": False,
+    "supports_holiday_switch": False,
+}
+
+
+class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
+    """Per-device Panasonic Smart China client sharing the account session."""
+
+    def __init__(
+        self,
+        hass,
+        entry: ConfigEntry,
+        account: PanasonicAccountSession,
+        device_id: str,
+        device_config: dict,
+    ) -> None:
+        self._hass = hass
+        self._entry = entry
+        self._account = account
+        self._device_id = device_id
+        self._token = device_config[CONF_TOKEN]
+        self._device_name = device_config.get(CONF_DEVICE_NAME) or device_id
+        self._device_subtype = device_config.get(
+            CONF_DEVICE_SUBTYPE, DEVICE_SUBTYPE_SMALL_ERV
+        )
+        self._dev_sub_type_id = device_config.get(CONF_DEV_SUB_TYPE_ID)
+        self._command_cache: dict[str, Any] = {}
+        self._apply_protocol(self._pinned_subtype() or self._device_subtype)
+        self._last_params = self._default_params.copy()
+        self._last_status_all_raw: dict = {}
+        self._last_status_raw: dict = {}
+        self._pre_sleep_run_mode: int | None = None
+        self._pre_sleep_air_volume: int | None = None
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"panasonic_device_{self._device_id}",
+            update_interval=POLLING_INTERVAL,
+        )
+
+    def _get_clientsession(self):
+        """Return aiohttp client session (overridden in compat ``erv`` subclass)."""
+        return async_get_clientsession(self._hass)
+
+    def _apply_protocol(
+        self, device_subtype: str, protocol: dict | None = None
+    ) -> None:
+        """Load endpoint, payload, and capability rules for ``device_subtype``."""
+        if protocol is None:
+            if device_subtype == DEVICE_SUBTYPE_UNSUPPORTED:
+                protocol = _UNSUPPORTED_PROTOCOL
+            elif device_subtype in SUPPORTED_PROTOCOLS:
+                protocol = SUPPORTED_PROTOCOLS[device_subtype]
+            else:
+                category = extract_device_category(self._device_id)
+                if category is None or category in ERV_CATEGORIES:
+                    device_subtype = DEVICE_SUBTYPE_SMALL_ERV
+                    protocol = SUPPORTED_PROTOCOLS[device_subtype]
+                else:
+                    bucket = protocols_for_category(category)
+                    if bucket:
+                        device_subtype = bucket[0]
+                        protocol = SUPPORTED_PROTOCOLS[device_subtype]
+                    else:
+                        device_subtype = DEVICE_SUBTYPE_UNSUPPORTED
+                        protocol = _UNSUPPORTED_PROTOCOL
+
+        self._protocol = protocol
+        self._device_subtype = device_subtype
+        self._default_params = protocol["default_params"]
+        self._control_params = protocol["control_params"]
+        self._merge_current_status_for_control = protocol[
+            "merge_current_status_for_control"
+        ]
+        self._single_field_commands = protocol["single_field_commands"]
+        self._sparse_control_payload = protocol.get("sparse_control_payload", False)
+        self._safe_control_keys = protocol["safe_control_keys"]
+        self._control_bean_keys = protocol.get(
+            "control_bean_keys", self._safe_control_keys
+        )
+        self._status_to_set_snapshot_map = protocol.get(
+            "status_to_set_snapshot_map", {}
+        )
+        self._preset_to_air_volume = protocol["preset_to_air_volume"]
+        self._air_volume_to_preset = protocol["air_volume_to_preset"]
+        self._air_volume_steps = protocol.get("air_volume_steps", [])
+        self._speed_linked_changes = protocol.get("speed_linked_changes", {})
+        self._run_mode_to_option = protocol.get("run_mode_to_option", {})
+        self._option_to_run_mode = protocol.get("option_to_run_mode", {})
+        self._run_mode_linked_changes = protocol.get("run_mode_linked_changes", {})
+        self._sleep_run_mode = protocol.get("sleep_run_mode")
+        self._sleep_exit_default_run_mode = protocol.get("sleep_exit_default_run_mode")
+        self._power_via_run_mode = protocol.get("power_via_run_mode", False)
+        self._standby_run_mode = protocol.get("standby_run_mode", 0)
+        self._default_on_run_mode = protocol.get("default_on_run_mode")
+        self._extra_selects = tuple(protocol.get("extra_selects", ()))
+        self._status_request_id = protocol.get("status_request_id", 2)
+        self._status_ui_version = protocol.get("status_ui_version")
+        self._set_request_id = protocol.get("set_request_id", 0)
+        self._uses_status_all = protocol.get("uses_status_all", False)
+        self._status_all_field_map = protocol.get("status_all_field_map", {})
+        self._status_identity_top_level = protocol.get(
+            "status_identity_top_level", False
+        )
+        self._aux_get_url = protocol.get("aux_get_url")
+        self._aux_sensor_keys = set(protocol.get("aux_sensor_keys", ()))
+        self._set_field_name_map = protocol.get("set_field_name_map", {})
+        self._set_identity_top_level = protocol.get("set_identity_top_level", False)
+        self._use_xtoken_header = protocol.get("use_xtoken_header", False)
+        self._allow_non_json_set_response = protocol.get(
+            "allow_non_json_set_response", False
+        )
+        self._referer_template = protocol.get("referer_template", "")
+        self._supports_fan_entity = protocol.get("supports_fan_entity", True)
+        self._supports_holiday_switch = protocol.get("supports_holiday_switch", True)
+        self._url_get = protocol["get_url"]
+        self._url_set = protocol["set_url"]
+
+    def _dynamic_protocol(self) -> dict | None:
+        """Build a dynamic probe protocol for unrecognized ERV models only."""
+        category = extract_device_category(self._device_id)
+        if category is not None and category not in ERV_CATEGORIES:
+            return None
+        if self._device_subtype in SUPPORTED_PROTOCOLS:
+            return None
+        sub_type = str(self._dev_sub_type_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_]+", sub_type):
+            return None
+        dynamic_subtype = f"DYNAMIC-{sub_type}"
+        return {
+            "label": dynamic_subtype,
+            "categories": ERV_CATEGORIES,
+            "get_url": f"https://app.psmartcloud.com/App/ADevGetStatus{sub_type}",
+            "set_url": f"https://app.psmartcloud.com/App/ADevSetStatus{sub_type}",
+            "default_params": DEFAULT_LD6C_PARAMS,
+            "control_params": DEFAULT_LD6C_PARAMS,
+            "merge_current_status_for_control": True,
+            "single_field_commands": False,
+            "safe_control_keys": LD6C_SAFE_CONTROL_KEYS,
+            "preset_to_air_volume": {},
+            "air_volume_to_preset": {},
+            "air_volume_steps": [],
+            "run_mode_to_option": {},
+            "option_to_run_mode": {},
+            "signature_keys": frozenset(),
+            "extra_selects": (),
+            "status_request_id": 1,
+            "status_ui_version": 4.0,
+            "set_request_id": 1,
+        }
+
+    # --- Identity & capability properties -----------------------------------
+
+    @property
+    def device_id(self) -> str:
+        return self._device_id
+
+    @property
+    def device_name(self) -> str:
+        return self._device_name
+
+    @property
+    def device_category(self) -> str | None:
+        return extract_device_category(self._device_id)
+
+    @property
+    def device_subtype(self) -> str:
+        return self._device_subtype
+
+    @property
+    def protocol(self) -> dict[str, Any]:
+        return self._protocol
+
+    @property
+    def ha_device_info(self) -> dict:
+        from homeassistant.const import CONF_USERNAME
+
+        from .account_data import account_unique_id
+
+        return {
+            "identifiers": {(DOMAIN, self._device_id)},
+            "manufacturer": "Panasonic",
+            "model": self._device_subtype,
+            "name": self._device_name,
+            "via_device": (
+                DOMAIN,
+                account_unique_id(
+                    self._entry.data.get(CONF_USERNAME),
+                    self._account.usr_id,
+                ),
+            ),
+        }
+
+    @property
+    def climate_spec(self):
+        return self._protocol.get("climate_spec")
+
+    @property
+    def humidifier_spec(self):
+        return self._protocol.get("humidifier_spec")
+
+    @property
+    def declarative_sensors(self) -> tuple:
+        return tuple(self._protocol.get("declarative_sensors", ()))
+
+    @property
+    def declarative_binary_sensors(self) -> tuple:
+        return tuple(self._protocol.get("declarative_binary_sensors", ()))
+
+    @property
+    def declarative_switches(self) -> tuple:
+        return tuple(self._protocol.get("declarative_switches", ()))
+
+    @property
+    def declarative_numbers(self) -> tuple:
+        return tuple(self._protocol.get("declarative_numbers", ()))
+
+    @property
+    def declarative_buttons(self) -> tuple:
+        return tuple(self._protocol.get("declarative_buttons", ()))
+
+    @property
+    def declarative_lights(self) -> tuple:
+        return tuple(self._protocol.get("lights", ()))
+
+    @property
+    def has_yuba_sensors(self) -> bool:
+        return bool(self._protocol.get("has_yuba_sensors", False))
+
+    @property
+    def command_cache(self) -> dict[str, Any]:
+        return getattr(self, "_command_cache", {})
+
+    # --- Fan / ERV / YUBA state properties ----------------------------------
+
+    @property
+    def is_on(self) -> bool:
+        if self._power_via_run_mode:
+            run_mode = self._int_param("runM")
+            return run_mode is not None and run_mode not in (
+                self._standby_run_mode,
+                255,
+            )
+        return self._int_param("runSta") == 1
+
+    @property
+    def preset_modes(self) -> list[str]:
+        return list(self._option_to_run_mode.keys())
+
+    @property
+    def preset_mode(self) -> str | None:
+        return self.current_run_mode
+
+    @property
+    def percentage_step(self) -> int | None:
+        if not self._air_volume_steps:
+            return None
+        return max(1, 100 // len(self._air_volume_steps))
+
+    @property
+    def percentage(self) -> int | None:
+        if not self._air_volume_steps:
+            return None
+        if not self.is_on:
+            return 0
+
+        current_air_volume = self._int_param("airVo")
+        try:
+            current_index = self._air_volume_steps.index(current_air_volume)
+        except ValueError:
+            current_index = 0
+
+        return ((current_index + 1) * 100) // len(self._air_volume_steps)
+
+    @property
+    def run_mode_options(self) -> list[str]:
+        return list(self._option_to_run_mode.keys())
+
+    @property
+    def current_run_mode(self) -> str | None:
+        if not self._run_mode_to_option:
+            return None
+        return self._run_mode_to_option.get(self._int_param("runM"))
+
+    @property
+    def supports_run_mode_select(self) -> bool:
+        return bool(self._option_to_run_mode)
+
+    @property
+    def extra_selects(self) -> tuple[dict, ...]:
+        return self._extra_selects
+
+    def field_value(self, field: str):
+        """Return the latest value for a protocol field."""
+        if field in self._last_params:
+            return self._last_params.get(field)
+        return self.command_cache.get(field)
+
+    def supports_control_field(self, field: str) -> bool:
+        """Return True when the current protocol allows writing ``field``."""
+        wire_field = self._set_field_name_map.get(field, field)
+        return wire_field in self._safe_control_keys
+
+    @property
+    def supports_fan_entity(self) -> bool:
+        return self._supports_fan_entity
+
+    @property
+    def supports_holiday_switch(self) -> bool:
+        return self._supports_holiday_switch
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        attrs = {
+            "device_id": self._device_id,
+            "device_category": self.device_category,
+            "device_subtype": self._device_subtype,
+            "air_volume": self._last_params.get("airVo"),
+            "run_mode": self._last_params.get("runM"),
+            "holiday_mode": self._last_params.get("holM"),
+            "filter_setting": self._last_params.get("filSet"),
+            "sa_filter_ex": self._last_params.get("saFilEx"),
+            "ra_filter_ex": self._last_params.get("raFilEx"),
+            "sa_filter_cl": self._last_params.get("saFilCl"),
+            "ra_filter_cl": self._last_params.get("raFilCl"),
+            "oa_pm25": self._last_params.get("oaPMC"),
+            "sa_pm25": self._last_params.get("saPMC"),
+            "ra_pm25": self._last_params.get("raPMC"),
+            "oa_humidity": self._last_params.get("oaHumC"),
+            "ra_humidity": self._last_params.get("raHumC"),
+            "oa_temperature": self._last_params.get("oaTeC"),
+            "sa_temperature": self._last_params.get("saTeC"),
+            "ra_temperature": self._last_params.get("raTeC"),
+            "ra_co2": self._last_params.get("raCO2C", self._last_params.get("raCo2C")),
+            "ra_tvoc": self._last_params.get("raTVC", self._last_params.get("raTvC")),
+            "offline": self._last_params.get("offline"),
+        }
+        for key in (
+            "preSet",
+            "preM",
+            "userSupWind",
+            "userExhWind",
+            "oaFilEx",
+            "pmSen",
+            "coSen",
+            "tvSen",
+            "oaFilExTL",
+            "saFilExTL",
+            "raFilExTL",
+            "lightSet",
+            "timeSet",
+            "timeHourLeft",
+            "timeMinuteLeft",
+            "alarmStatus",
+            "otaStatus",
+            "warmTempset",
+            "windDirectionSet",
+            "windKindSet",
+        ):
+            if key in self._last_params:
+                attrs[key] = self._last_params.get(key)
+        return attrs
+
+    def _int_param(self, key: str) -> int | None:
+        raw = self._last_params.get(key)
+        if raw in (None, ""):
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
+    # --- Control methods ----------------------------------------------------
+
+    async def async_turn_on(
+        self,
+        percentage: int | None = None,
+        preset_mode: str | None = None,
+    ) -> None:
+        """Turn the fan/ERV/purifier/YUBA on."""
+        if self._power_via_run_mode:
+            target_mode = self._option_to_run_mode.get(
+                preset_mode, self._default_on_run_mode
+            )
+            if target_mode is not None:
+                await self.async_send_command(self._run_mode_changes(target_mode))
+            return
+
+        if self._single_field_commands:
+            commands = [{"runSta": 1}]
+            if percentage is not None:
+                air_volume = self._percentage_to_air_volume(percentage)
+                if air_volume is not None:
+                    commands.append({"airVo": air_volume, **self._speed_linked_changes})
+            if preset_mode in self._option_to_run_mode:
+                commands.append(
+                    self._run_mode_changes(self._option_to_run_mode[preset_mode])
+                )
+            await self._async_send_command_sequence(commands)
+            return
+
+        changes: dict[str, Any] = {"runSta": 1}
+        if percentage is not None:
+            air_volume = self._percentage_to_air_volume(percentage)
+            if air_volume is not None:
+                changes["airVo"] = air_volume
+                changes.update(self._speed_linked_changes)
+        if preset_mode in self._option_to_run_mode:
+            changes.update(
+                self._run_mode_changes(self._option_to_run_mode[preset_mode])
+            )
+        await self.async_send_command(changes)
+
+    async def async_turn_off(self) -> None:
+        """Turn the fan/ERV/purifier/YUBA off."""
+        if self._power_via_run_mode:
+            await self.async_send_command({"runM": self._standby_run_mode})
+            return
+        await self.async_send_command({"runSta": 0})
+
+    async def async_set_percentage(self, percentage: int) -> None:
+        """Set air volume using HA percentage semantics."""
+        if percentage == 0:
+            await self.async_turn_off()
+            return
+
+        air_volume = self._percentage_to_air_volume(percentage)
+        if air_volume is None:
+            _LOGGER.warning("Unsupported percentage requested: %s", percentage)
+            return
+
+        speed_change = {"airVo": air_volume, **self._speed_linked_changes}
+
+        if self._in_sleep_mode():
+            exit_mode = self._sleep_exit_run_mode()
+            if exit_mode is not None:
+                if self._single_field_commands:
+                    commands = []
+                    if not self.is_on:
+                        commands.append({"runSta": 1})
+                    commands.append({"runM": exit_mode, **speed_change})
+                    await self._async_send_command_sequence(commands)
+                else:
+                    await self.async_send_command(
+                        {"runSta": 1, "runM": exit_mode, **speed_change}
+                    )
+                return
+
+        if self._single_field_commands:
+            commands = []
+            if not self.is_on:
+                commands.append({"runSta": 1})
+            commands.append(speed_change)
+            await self._async_send_command_sequence(commands)
+            return
+
+        await self.async_send_command({"runSta": 1, **speed_change})
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Set run mode using HA preset modes."""
+        if preset_mode not in self._option_to_run_mode:
+            _LOGGER.warning("Unsupported run mode requested: %s", preset_mode)
+            return
+
+        if self._power_via_run_mode:
+            await self.async_send_command(
+                self._run_mode_changes(self._option_to_run_mode[preset_mode])
+            )
+            return
+
+        if self._single_field_commands:
+            commands = []
+            if not self.is_on:
+                commands.append({"runSta": 1})
+            commands.append(
+                self._run_mode_changes(self._option_to_run_mode[preset_mode])
+            )
+            await self._async_send_command_sequence(commands)
+            return
+
+        await self.async_send_command(
+            {"runSta": 1, **self._run_mode_changes(self._option_to_run_mode[preset_mode])}
+        )
+
+    async def async_set_run_mode(self, option: str) -> None:
+        """Set the run mode via select entity."""
+        run_mode = self._option_to_run_mode.get(option)
+        if run_mode is None:
+            _LOGGER.warning("Unsupported run mode requested: %s", option)
+            return
+
+        if self._power_via_run_mode:
+            await self.async_send_command(self._run_mode_changes(run_mode))
+            return
+
+        if self._single_field_commands:
+            commands = []
+            if not self.is_on:
+                commands.append({"runSta": 1})
+            commands.append(self._run_mode_changes(run_mode))
+            await self._async_send_command_sequence(commands)
+            return
+
+        await self.async_send_command({"runSta": 1, **self._run_mode_changes(run_mode)})
+
+    async def async_set_field(self, field: str, value: Any) -> None:
+        """Set a single protocol field exposed through an auxiliary entity."""
+        if not self.supports_control_field(field):
+            _LOGGER.warning("Unsupported control field requested: %s", field)
+            return
+        await self.async_send_command({field: value})
+
+    async def async_set_fields(self, fields: dict[str, Any]) -> None:
+        """Set multiple protocol fields atomically in one SET command."""
+        await self.async_send_command(dict(fields))
+
+    def _run_mode_changes(self, run_mode: int) -> dict:
+        """Return the run-mode change plus any protocol-linked field changes."""
+        changes = {"runM": run_mode}
+        changes.update(self._run_mode_linked_changes.get(run_mode, {}))
+        if (
+            self._in_sleep_mode()
+            and run_mode != self._sleep_run_mode
+            and self._pre_sleep_air_volume is not None
+        ):
+            changes.setdefault("airVo", self._pre_sleep_air_volume)
+        return changes
+
+    def _in_sleep_mode(self) -> bool:
+        return (
+            self._sleep_run_mode is not None
+            and self._int_param("runM") == self._sleep_run_mode
+        )
+
+    def _sleep_exit_run_mode(self) -> int | None:
+        if self._pre_sleep_run_mode is not None:
+            return self._pre_sleep_run_mode
+        return self._sleep_exit_default_run_mode
+
+    def _remember_pre_sleep_state(self, params: dict) -> None:
+        if self._sleep_run_mode is None:
+            return
+        raw_mode = params.get("runM")
+        raw_air = params.get("airVo")
+        if raw_mode is None or raw_air is None:
+            return
+        try:
+            run_mode = int(raw_mode)
+            air_volume = int(raw_air)
+        except (TypeError, ValueError):
+            return
+        if run_mode == self._sleep_run_mode or run_mode not in self._run_mode_to_option:
+            return
+        self._pre_sleep_run_mode = run_mode
+        if air_volume in self._air_volume_steps:
+            self._pre_sleep_air_volume = air_volume
+
+    def _protocol_category_matches(self, protocol: dict) -> bool:
+        """Return True when ``protocol`` belongs to this device's category."""
+        category = extract_device_category(self._device_id)
+        if not category:
+            return True
+        categories = protocol.get("categories")
+        if not categories:
+            return True
+        return category in categories
+
+    def _protocol_allowed_for_device(self, protocol: dict) -> bool:
+        """Gate protocols by category bucket and devSubTypeId prefix."""
+        if not self._protocol_category_matches(protocol):
+            return False
+        prefixes = protocol.get("dev_sub_type_prefixes")
+        if not prefixes:
+            return True
+        sub_type = str(self._dev_sub_type_id or "").upper()
+        return any(sub_type.startswith(prefix) for prefix in prefixes)
+
+    def _pinned_subtype(self) -> str | None:
+        """Return the protocol pinned to this device's category + devSubTypeId."""
+        for subtype, protocol in SUPPORTED_PROTOCOLS.items():
+            if (
+                protocol.get("pin_by_dev_sub_type")
+                and protocol.get("dev_sub_type_prefixes")
+                and self._protocol_allowed_for_device(protocol)
+            ):
+                return subtype
+        return None
+
+    async def _async_send_command_sequence(self, commands: list[dict]) -> None:
+        for index, changes in enumerate(commands):
+            await self.async_send_command(
+                changes,
+                refresh=index == len(commands) - 1,
+            )
+
+    def _percentage_to_air_volume(self, percentage: int) -> int | None:
+        if not self._air_volume_steps or percentage <= 0:
+            return None
+        level_count = len(self._air_volume_steps)
+        level = min(level_count, max(1, (percentage * level_count + 99) // 100))
+        return self._air_volume_steps[level - 1]
+
+    # --- Status polling & protocol convergence ------------------------------
+
+    async def _fetch_status(self, *, _retried: bool = False):
+        """Fetch the current device status using category-aware probing."""
+        if self._device_subtype == DEVICE_SUBTYPE_UNSUPPORTED:
+            status_all = await self._request_status_all()
+            merged = status_all or {}
+            self._last_params = merged
+            self.data = merged
+            return merged
+
+        seen_generation = self._account.generation
+        pinned_subtype = self._pinned_subtype()
+        if pinned_subtype:
+            probe_order = [pinned_subtype]
+        else:
+            probe_order = []
+            # If the stored subtype belongs to this device's category, try it
+            # first. If a legacy entry was mis-pinned across categories (e.g.
+            # a 0820 YUBA stored as MIDERV in v1.11.0), probe the device's
+            # true category bucket first so it migrates cleanly, keeping the
+            # stored subtype as fallback.
+            if (
+                self._device_subtype in SUPPORTED_PROTOCOLS
+                and self._protocol_category_matches(
+                    SUPPORTED_PROTOCOLS[self._device_subtype]
+                )
+            ):
+                probe_order.append(self._device_subtype)
+            for subtype, protocol in SUPPORTED_PROTOCOLS.items():
+                if subtype in probe_order:
+                    continue
+                if self._protocol_allowed_for_device(protocol):
+                    probe_order.append(subtype)
+            if (
+                self._device_subtype in SUPPORTED_PROTOCOLS
+                and self._device_subtype not in probe_order
+            ):
+                probe_order.append(self._device_subtype)
+
+        dynamic_protocol = None if pinned_subtype else self._dynamic_protocol()
+        dynamic_subtype = dynamic_protocol["label"] if dynamic_protocol else None
+        if dynamic_subtype:
+            probe_order.append(dynamic_subtype)
+
+        candidates: list[tuple[int, int, int, int, int, str, dict]] = []
+        probe_errors = []
+
+        for subtype in probe_order:
+            if subtype == dynamic_subtype and dynamic_protocol is not None:
+                protocol = dynamic_protocol
+            else:
+                protocol = SUPPORTED_PROTOCOLS[subtype]
+            try:
+                json_data = await self._request_status(protocol)
+            except Exception as err:
+                _LOGGER.debug("Fetch status failed via %s: %s", subtype, err)
+                continue
+
+            if not isinstance(json_data, dict):
+                continue
+
+            error = json_data.get("error")
+            if isinstance(error, dict) and "token" in str(error.get("message", "")):
+                raise RuntimeError(
+                    f"Panasonic device token rejected for {self._device_id}: {error}"
+                )
+
+            error_code = self._response_error_code(json_data)
+            if error_code in AUTH_ERROR_CODES:
+                probe_errors.append((subtype, json_data))
+                _LOGGER.debug(
+                    "Status probe returned auth error for %s via %s: %s",
+                    self._device_id,
+                    subtype,
+                    json_data,
+                )
+                break
+            if error_code and error_code != "0":
+                probe_errors.append((subtype, json_data))
+                _LOGGER.debug(
+                    "Status probe returned error for %s via %s: %s",
+                    self._device_id,
+                    subtype,
+                    json_data,
+                )
+                continue
+
+            results = json_data.get("results")
+            if not isinstance(results, dict) or not results:
+                _LOGGER.debug(
+                    "Status probe returned empty/invalid results for %s via %s: %s",
+                    self._device_id,
+                    subtype,
+                    json_data,
+                )
+                continue
+
+            merged = protocol["default_params"].copy()
+            merged.update(results)
+            if protocol.get("raw_signature_keys"):
+                raw_source = (
+                    (self._last_status_all_raw or {})
+                    if protocol.get("uses_status_all")
+                    else (self._last_status_raw or results)
+                )
+                signature_score = sum(
+                    1 for key in protocol["raw_signature_keys"] if key in raw_source
+                )
+            elif protocol.get("uses_status_all"):
+                raw_status_all = self._last_status_all_raw or {}
+                raw_keys = set(protocol.get("status_all_field_map", {}).keys())
+                signature_score = sum(
+                    1 for key in raw_keys if key in raw_status_all
+                )
+            elif protocol.get("status_all_field_map"):
+                raw_status = self._last_status_raw or {}
+                raw_keys = set(protocol.get("status_all_field_map", {}).keys())
+                signature_score = sum(
+                    1 for key in raw_keys if key in raw_status
+                )
+            else:
+                signature_score = sum(
+                    1 for key in protocol.get("signature_keys", set()) if key in results
+                )
+
+            min_signature_score = protocol.get("min_signature_score", 0)
+            if (
+                subtype != dynamic_subtype
+                and subtype != self._device_subtype
+                and signature_score < min_signature_score
+            ):
+                _LOGGER.debug(
+                    "Status probe rejected %s for %s: signature score %d < %d",
+                    subtype,
+                    self._device_id,
+                    signature_score,
+                    min_signature_score,
+                )
+                continue
+
+            if subtype == dynamic_subtype:
+                signature_score = len(results)
+                known_run_mode = 1
+                probe_priority = 0
+            else:
+                known_run_mode = self._known_run_mode_score(protocol, results)
+                probe_priority = (
+                    protocol.get("probe_priority", 0)
+                    if signature_score >= min_signature_score
+                    else 0
+                )
+
+            candidates.append(
+                (
+                    probe_priority,
+                    known_run_mode,
+                    signature_score,
+                    len(results),
+                    -probe_order.index(subtype),
+                    subtype,
+                    merged,
+                )
+            )
+
+        if not candidates:
+            if probe_errors:
+                last_error = probe_errors[-1][1]
+                last_code = self._response_error_code(last_error)
+                if last_code in AUTH_ERROR_CODES and not _retried:
+                    refreshed = await self._account.async_refresh_session(
+                        seen_generation=seen_generation
+                    )
+                    if refreshed:
+                        return await self._fetch_status(_retried=True)
+                raise RuntimeError(
+                    f"Could not fetch status for {self._device_id}: {last_error}"
+                )
+            return None
+
+        _, _, _, _, _, detected_subtype, merged = max(candidates)
+
+        if detected_subtype != self._device_subtype:
+            if detected_subtype == dynamic_subtype:
+                _LOGGER.info(
+                    "Using dynamic vendor endpoints for device %s (devSubTypeId=%s)",
+                    self._device_id,
+                    self._dev_sub_type_id,
+                )
+                self._apply_protocol(detected_subtype, dynamic_protocol)
+            else:
+                _LOGGER.info(
+                    "Detected subtype %s for device %s",
+                    detected_subtype,
+                    self._device_id,
+                )
+                self._apply_protocol(detected_subtype)
+                self._persist_detected_subtype(detected_subtype)
+        elif pinned_subtype:
+            self._persist_detected_subtype(pinned_subtype)
+
+        self._last_params = merged
+        self._remember_pre_sleep_state(merged)
+        self.data = merged
+        return merged
+
+    def _persist_detected_subtype(self, detected_subtype: str) -> None:
+        """Persist runtime subtype upgrades so old config entries self-heal."""
+        devices = dict(self._entry.data.get(CONF_DEVICES) or {})
+        current = dict(devices.get(self._device_id) or {})
+        if current.get(CONF_DEVICE_SUBTYPE) == detected_subtype:
+            return
+        current[CONF_DEVICE_SUBTYPE] = detected_subtype
+        devices[self._device_id] = current
+        self._hass.config_entries.async_update_entry(
+            self._entry,
+            data={**self._entry.data, CONF_DEVICES: devices},
+        )
+
+    def _known_run_mode_score(self, protocol: dict, results: dict) -> int:
+        run_mode_map = protocol.get("run_mode_to_option", {})
+        if "runM" not in results:
+            return 0
+        try:
+            return 1 if int(results["runM"]) in run_mode_map else 0
+        except (TypeError, ValueError):
+            return 0
+
+    async def _request_status(self, protocol: dict):
+        if protocol.get("uses_status_all"):
+            json_data = await self._request_status_endpoint(protocol)
+            if json_data is None:
+                return None
+            status_all = await self._request_status_all()
+            self._last_status_all_raw = status_all or {}
+            if status_all:
+                field_map = protocol.get("status_all_field_map", {})
+                mapped = {
+                    internal: status_all[external]
+                    for external, internal in field_map.items()
+                    if external in status_all
+                }
+                results = json_data.get("results")
+                if isinstance(results, dict):
+                    results.update(mapped)
+                    json_data["results"] = results
+                else:
+                    json_data["results"] = mapped
+            return json_data
+
+        json_data = await self._request_status_endpoint(protocol)
+        if json_data is None:
+            return None
+
+        field_map = protocol.get("status_all_field_map")
+        if field_map:
+            results = json_data.get("results")
+            if isinstance(results, dict):
+                self._last_status_raw = results
+                mapped = {
+                    internal: results[external]
+                    for external, internal in field_map.items()
+                    if external in results
+                }
+                new_results = {
+                    key: value
+                    for key, value in results.items()
+                    if key not in field_map
+                }
+                new_results.update(mapped)
+                json_data["results"] = new_results
+
+        if self._aux_get_url and self._aux_sensor_keys and protocol is self._protocol:
+            aux = await self._request_status_aux(
+                self._aux_get_url,
+                self._aux_sensor_keys,
+                protocol.get("status_request_id", 2),
+            )
+            if aux:
+                results = json_data.get("results")
+                if isinstance(results, dict):
+                    results.update(aux)
+        return json_data
+
+    async def _request_status_aux(
+        self,
+        aux_get_url: str | None = None,
+        aux_sensor_keys: set[str] | None = None,
+        request_id: int | None = None,
+    ) -> dict | None:
+        url = aux_get_url or self._aux_get_url
+        keys = aux_sensor_keys if aux_sensor_keys is not None else self._aux_sensor_keys
+        if not url or not keys:
+            return None
+        payload = {
+            "id": request_id if request_id is not None else self._status_request_id,
+            "params": {
+                "token": self._token,
+                "deviceId": self._device_id,
+                "usrId": self._account.usr_id,
+            },
+        }
+        session = self._get_clientsession()
+        try:
+            async with async_timeout.timeout(10):
+                response = await session.post(
+                    url,
+                    json=payload,
+                    headers=self._get_headers(),
+                    ssl=psmartcloud_fingerprint(),
+                )
+                data = await response.json()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Aux sensor fetch failed for %s: %s", self._device_id, err)
+            return None
+        results = data.get("results")
+        if not isinstance(results, dict):
+            return None
+        return {key: value for key, value in results.items() if key in keys}
+
+    async def _request_status_all(self) -> dict | None:
+        payload = {
+            "id": 3,
+            "uiVersion": 4.0,
+            "params": {
+                "realFamilyId": self._account.real_family_id,
+                "familyId": self._account.family_id,
+                "usrId": self._account.usr_id,
+            },
+        }
+        session = self._get_clientsession()
+        try:
+            async with async_timeout.timeout(10):
+                response = await session.post(
+                    URL_GET_DEV,
+                    json=payload,
+                    headers=self._get_headers(),
+                    ssl=psmartcloud_fingerprint(),
+                )
+                dev_res = await response.json()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("statusAll fetch failed for %s: %s", self._device_id, err)
+            return None
+
+        for dev in dev_res.get("results", {}).get("devList", []):
+            if dev.get("deviceId") == self._device_id:
+                status_all = dev.get("params", {}).get("statusAll") or {}
+                return self._normalize_status_all(status_all)
+        return None
+
+    @staticmethod
+    def _normalize_status_all(status_all: dict) -> dict:
+        normalized = {}
+        for key, value in status_all.items():
+            try:
+                normalized[key] = int(value)
+            except (TypeError, ValueError):
+                normalized[key] = value
+        return normalized
+
+    async def _request_status_endpoint(self, protocol: dict):
+        if protocol.get("status_identity_top_level"):
+            payload: dict[str, Any] = {
+                "id": protocol.get("status_request_id", 2),
+                CONF_USR_ID: self._account.usr_id,
+                CONF_DEVICE_ID: self._device_id,
+                CONF_TOKEN: self._token,
+            }
+        else:
+            payload = {
+                "id": protocol.get("status_request_id", 2),
+                "params": {
+                    "token": self._token,
+                    "deviceId": self._device_id,
+                    "usrId": self._account.usr_id,
+                },
+            }
+        if protocol.get("status_ui_version") is not None:
+            payload["uiVersion"] = protocol["status_ui_version"]
+        session = self._get_clientsession()
+        async with async_timeout.timeout(10):
+            response = await session.post(
+                protocol["get_url"],
+                json=payload,
+                headers=self._get_headers(
+                    use_xtoken=protocol.get("use_xtoken_header", False)
+                ),
+                ssl=psmartcloud_fingerprint(),
+            )
+            return await response.json()
+
+    # --- Unified SET dispatcher ---------------------------------------------
+
+    async def async_send_command(
+        self,
+        changes: dict,
+        *,
+        refresh: bool = True,
+        _retried: bool = False,
+    ) -> None:
+        """Send a control request using the active protocol's payload contract."""
+        if not self._url_set:
+            _LOGGER.warning(
+                "Control not supported for device %s (%s)",
+                self._device_id,
+                self._device_subtype,
+            )
+            return
+
+        seen_generation = self._account.generation
+        internal_changes = dict(changes)
+        if self._set_field_name_map:
+            wire_changes = {
+                self._set_field_name_map.get(key, key): value
+                for key, value in changes.items()
+            }
+        else:
+            wire_changes = dict(changes)
+
+        allowed_changes = {
+            key: value
+            for key, value in wire_changes.items()
+            if key in self._safe_control_keys
+        }
+        if wire_changes and not allowed_changes:
+            _LOGGER.warning(
+                "No writable control fields in command for %s: %s",
+                self._device_id,
+                sorted(wire_changes),
+            )
+            return
+
+        if self._sparse_control_payload:
+            # Sparse single-field protocols (0840 humidifier, 0630 knob):
+            # send ONLY the requested changed fields (plus identity if nested).
+            current_params = dict(allowed_changes)
+            if not self._set_identity_top_level:
+                current_params[CONF_DEVICE_ID] = self._device_id
+                current_params[CONF_TOKEN] = self._token
+                current_params[CONF_USR_ID] = self._account.usr_id
+            params = {
+                key: current_params[key]
+                for key in current_params
+                if key in self._safe_control_keys
+                or key in (CONF_DEVICE_ID, CONF_TOKEN, CONF_USR_ID)
+            }
+        else:
+            latest_params = None
+            if self._merge_current_status_for_control:
+                latest_params = await self._fetch_status()
+
+            current_params = self._control_params.copy()
+            if self._merge_current_status_for_control:
+                merged_status = dict(self._last_params)
+                if latest_params:
+                    merged_status.update(latest_params)
+                # Copy matching keys from current device status
+                for key, val in merged_status.items():
+                    if val is not None:
+                        current_params[key] = val
+                # Map status-only keys to SET snapshot keys (e.g. laundry BD158)
+                for src, dst in self._status_to_set_snapshot_map.items():
+                    if src in merged_status and merged_status[src] is not None:
+                        current_params[dst] = merged_status[src]
+                # Apply cached write-only fields (e.g. laundry powerStatus)
+                for key, val in self.command_cache.items():
+                    if val is not None:
+                        current_params[key] = val
+
+            current_params.update(allowed_changes)
+            if not self._set_identity_top_level:
+                current_params[CONF_DEVICE_ID] = self._device_id
+                current_params[CONF_TOKEN] = self._token
+                current_params[CONF_USR_ID] = self._account.usr_id
+
+            params = {
+                key: current_params[key]
+                for key in self._control_bean_keys
+                if key in current_params
+            }
+
+        if self._set_identity_top_level:
+            body: dict[str, Any] = {
+                "id": self._set_request_id,
+                CONF_USR_ID: self._account.usr_id,
+                CONF_DEVICE_ID: self._device_id,
+                CONF_TOKEN: self._token,
+                "params": params,
+            }
+        else:
+            body = {"id": self._set_request_id, "params": params}
+
+        log_body = {
+            key: ("***" if key == CONF_TOKEN else value)
+            for key, value in body.items()
+        }
+        log_body["params"] = {
+            key: ("***" if key in (CONF_TOKEN, "token") else value)
+            for key, value in params.items()
+        }
+        _LOGGER.debug(
+            "Device set %s (%s) -> %s body=%s",
+            self._device_id,
+            self._device_subtype,
+            self._url_set,
+            log_body,
+        )
+
+        session = self._get_clientsession()
+        async with async_timeout.timeout(10):
+            response = await session.post(
+                self._url_set,
+                json=body,
+                headers=self._get_headers(for_set=True),
+                ssl=psmartcloud_fingerprint(),
+            )
+            try:
+                response_json = await response.json()
+            except Exception:  # noqa: BLE001
+                if self._allow_non_json_set_response:
+                    response_json = {}
+                else:
+                    raise
+
+        _LOGGER.debug("Device set response %s: %s", self._device_id, response_json)
+
+        if isinstance(response_json, dict):
+            error_code = self._response_error_code(response_json)
+            if error_code in AUTH_ERROR_CODES and not _retried:
+                refreshed = await self._account.async_refresh_session(
+                    seen_generation=seen_generation
+                )
+                if refreshed:
+                    await self.async_send_command(
+                        internal_changes, refresh=refresh, _retried=True
+                    )
+                    return
+            if error_code and error_code != "0":
+                raise RuntimeError(
+                    f"Panasonic set command failed for {self._device_id}: {response_json}"
+                )
+
+        applied_internal_changes = {
+            key: value
+            for key, value in internal_changes.items()
+            if self._set_field_name_map.get(key, key) in self._safe_control_keys
+        }
+        if not hasattr(self, "_command_cache"):
+            self._command_cache = {}
+        self._command_cache.update(applied_internal_changes)
+        optimistic_params = self._default_params.copy()
+        optimistic_params.update(self._last_params)
+        optimistic_params.update(applied_internal_changes)
+        self._last_params = optimistic_params
+        self.async_set_updated_data(self._last_params)
+        if refresh:
+            await asyncio.sleep(COMMAND_REFRESH_DELAY)
+            await self.async_request_refresh()
+
+    async def _async_update_data(self) -> dict:
+        data = await self._fetch_status()
+        if data is None:
+            return self._last_params
+        return data
+
+    def _response_error_code(self, response_json: dict) -> str:
+        error_code = response_json.get("errorCode")
+        if error_code not in (None, ""):
+            return str(error_code)
+
+        error = response_json.get("error")
+        if isinstance(error, dict):
+            nested_code = error.get("code")
+            if nested_code not in (None, ""):
+                return str(nested_code)
+        return ""
+
+    def _get_headers(
+        self,
+        *,
+        for_set: bool = False,
+        use_xtoken: bool | None = None,
+    ) -> dict:
+        effective_xtoken = (
+            self._use_xtoken_header if use_xtoken is None else use_xtoken
+        )
+        headers = self._account.request_headers(use_xtoken=effective_xtoken)
+        if for_set and self._referer_template:
+            dev_type = str(self._dev_sub_type_id or "CABINET").upper()
+            headers["Referer"] = self._referer_template.format(
+                dev_type=dev_type,
+                device_id=quote(str(self._device_id or ""), safe=""),
+                usr_id=quote(str(self._account.usr_id or ""), safe=""),
+                ssid=quote(str(self._account.ssid or ""), safe=""),
+                device_name=quote(str(self._device_name or ""), safe=""),
+            )
+        return headers
