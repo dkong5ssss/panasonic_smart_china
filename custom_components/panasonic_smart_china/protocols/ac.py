@@ -1,0 +1,371 @@
+"""Category 0900 air conditioner protocols (ducted AC & AirconCommon split AC).
+
+Sources:
+- Ducted AC (CZ-RD501DW2 etc.): mcdona1d/panasonic_smart_china,
+  rudyll/panasonic_smart_china_r, zz23/panasonic_smart_china_ac.
+- Split AC (2024 AirconCommon): official 0900/AirconCommon web control page on
+  app.psmartcloud.com + hamo/panasonic_smart_china (mcdona1d PR #14).
+"""
+from __future__ import annotations
+
+from .base import (
+    API_BASE,
+    CATEGORY_AC,
+    VERIFICATION_LIVE,
+    ClimateSpec,
+    DeclarativeBinarySensorSpec,
+    DeclarativeSensorSpec,
+    DeclarativeSwitchSpec,
+)
+
+DEVICE_SUBTYPE_AC_DUCTED_0900 = "AC_DUCTED_0900"
+DEVICE_SUBTYPE_AC_SPLIT_0900 = "AC_SPLIT_0900"
+
+# Ducted AC (CZ-RD501DW2) safe keys for Read-Modify-Write on ACDevSetStatusInfoAW.
+AC_DUCTED_SAFE_CONTROL_KEYS = [
+    "runMode",
+    "forceRunning",
+    "runStatus",
+    "remoteForbidMode",
+    "remoteMode",
+    "setTemperature",
+    "setHumidity",
+    "windSet",
+    "exchangeWindSet",
+    "portraitWindSet",
+    "orientationWindSet",
+    "nanoeG",
+    "nanoe",
+    "ecoMode",
+    "muteMode",
+    "filterReset",
+    "powerful",
+    "powerfulMode",
+    "thermoMode",
+    "buzzer",
+    "autoRunMode",
+    "unusualPresent",
+    "runForbidden",
+    "inhaleTemperature",
+    "outsideTemperature",
+    "insideHumidity",
+    "alarmCode",
+    "nanoeModule",
+    "TDWindModule",
+]
+
+AC_DUCTED_HVAC_TO_WIRE = {
+    "auto": 0,
+    "dry": 2,
+    "cool": 3,
+    "heat": 4,
+}
+
+AC_DUCTED_FAN_TO_WIRE = {
+    "auto": 10,
+    "Min": 3,
+    "low": 4,
+    "medium": 5,
+    "high": 6,
+    "Max": 7,
+    "Quiet": 10,
+}
+
+AC_DUCTED_CLIMATE_SPEC = ClimateSpec(
+    power_field="runStatus",
+    power_on_value=1,
+    power_off_value=0,
+    mode_field="runMode",
+    hvac_to_wire=AC_DUCTED_HVAC_TO_WIRE,
+    wire_to_hvac={wire: mode for mode, wire in AC_DUCTED_HVAC_TO_WIRE.items()},
+    temp_field="setTemperature",
+    temp_scale=2.0,
+    min_temp=16.0,
+    max_temp=30.0,
+    temp_step=1.0,
+    current_temp_keys=("inhaleTemperature", "insideTemperature", "preTemperature"),
+    fan_field="windSet",
+    fan_to_wire=AC_DUCTED_FAN_TO_WIRE,
+    wire_to_fan={10: "auto", 3: "Min", 4: "low", 5: "medium", 6: "high", 7: "Max"},
+    default_hvac_mode="cool",
+    fan_payload_overrides={"Quiet": {"windSet": 10, "muteMode": 1}},
+    mute_field="muteMode",
+    mute_on_value=1,
+    mute_fan_mode="Quiet",
+)
+
+AC_DUCTED_SENSORS = (
+    DeclarativeSensorSpec(
+        key="inhaleTemperature",
+        name_suffix="回风温度",
+        unique_suffix="intake_temperature",
+        device_class="temperature",
+        unit="°C",
+        state_class="measurement",
+        scale=0.5,
+        invalid_values=frozenset({255, 65535}),
+    ),
+    DeclarativeSensorSpec(
+        key="outsideTemperature",
+        name_suffix="室外温度",
+        unique_suffix="outside_temperature",
+        device_class="temperature",
+        unit="°C",
+        state_class="measurement",
+        scale=0.5,
+        invalid_values=frozenset({255, 65535}),
+    ),
+    DeclarativeSensorSpec(
+        key="insideHumidity",
+        name_suffix="室内湿度",
+        unique_suffix="inside_humidity",
+        device_class="humidity",
+        unit="%",
+        state_class="measurement",
+        invalid_values=frozenset({255, 65535}),
+    ),
+    DeclarativeSensorSpec(
+        key="alarmCode",
+        name_suffix="故障码",
+        unique_suffix="alarm_code",
+        icon="mdi:alert-circle-outline",
+        invalid_values=frozenset(),
+    ),
+)
+
+AC_DUCTED_SWITCHES = (
+    DeclarativeSwitchSpec(
+        key="nanoe",
+        name_suffix="纳诺怡",
+        unique_suffix="nanoe",
+        icon="mdi:atom",
+        capability_key="nanoeModule",
+    ),
+    DeclarativeSwitchSpec(
+        key="ecoMode",
+        name_suffix="节能模式",
+        unique_suffix="eco_mode",
+        icon="mdi:leaf",
+    ),
+)
+
+# 2024 AirconCommon split AC — verified from official 0900/AirconCommon + hamo:
+# GET ACDevGetStatusInfoAW, SET ACDevSetStatusNewProtocol
+# runStatus is inverted ASCII code: 48 ('0') = ON, 49 ('1') = OFF.
+# runMode: 65=auto, 66=cool, 67=heat, 68=dry, 69=fan_only
+# windSet: 65=auto, 49=20%, 50=40%, 52=60%, 54=80%, 55=100%
+AC_SPLIT_SAFE_CONTROL_KEYS = [
+    "buzzer",
+    "runStatus",
+    "setTemperature",
+    "runMode",
+    "windSet",
+    "portraitWindSet",
+    "orientationWindSet",
+    "cleanSet",
+    "ervWind",
+    "ervMode",
+    "scene",
+    "cool",
+    "highCool",
+    "elecHeat",
+    "lamp",
+    "uvc",
+    "voiceSet",
+    "spaceClean",
+]
+
+AC_SPLIT_HVAC_TO_WIRE = {
+    "auto": 65,
+    "cool": 66,
+    "heat": 67,
+    "dry": 68,
+    "fan_only": 69,
+}
+
+AC_SPLIT_FAN_TO_WIRE = {
+    "auto": 65,
+    "20%": 49,
+    "40%": 50,
+    "60%": 52,
+    "80%": 54,
+    "100%": 55,
+}
+
+AC_SPLIT_CLIMATE_SPEC = ClimateSpec(
+    power_field="runStatus",
+    power_on_value=48,
+    power_off_value=49,
+    mode_field="runMode",
+    hvac_to_wire=AC_SPLIT_HVAC_TO_WIRE,
+    wire_to_hvac={wire: mode for mode, wire in AC_SPLIT_HVAC_TO_WIRE.items()},
+    temp_field="setTemperature",
+    temp_scale=2.0,
+    min_temp=16.0,
+    max_temp=30.0,
+    temp_step=0.5,
+    current_temp_keys=("inhaleTemperature", "insideTemperature"),
+    fan_field="windSet",
+    fan_to_wire=AC_SPLIT_FAN_TO_WIRE,
+    wire_to_fan={wire: mode for mode, wire in AC_SPLIT_FAN_TO_WIRE.items()},
+    default_hvac_mode="cool",
+    command_extra={"buzzer": 1},
+)
+
+AC_SPLIT_EXTRA_SELECTS = (
+    {
+        "field": "portraitWindSet",
+        "options": {
+            65: "方向1",
+            68: "方向2",
+            67: "方向3",
+            69: "方向4",
+            66: "方向5",
+            70: "自动",
+        },
+        "suffix": "portrait_swing",
+        "name_suffix": "垂直扫风",
+        "icon": "mdi:arrow-up-down",
+    },
+    {
+        "field": "orientationWindSet",
+        "options": {
+            66: "最左",
+            108: "偏左",
+            67: "正对",
+            87: "偏右",
+            65: "最右",
+            64: "自动",
+        },
+        "capability_key": "leftType",
+        "suffix": "orientation_swing",
+        "name_suffix": "水平扫风",
+        "icon": "mdi:arrow-left-right",
+    },
+    {
+        "field": "scene",
+        "options": {64: "关闭", 65: "怡静风", 66: "超远风", 67: "环抱风"},
+        "suffix": "scene",
+        "name_suffix": "场景",
+        "icon": "mdi:weather-windy",
+    },
+)
+
+AC_SPLIT_SWITCHES = (
+    DeclarativeSwitchSpec("cleanSet", "自清洁", "clean_set", icon="mdi:broom", capability_key="cleanSetEx"),
+    DeclarativeSwitchSpec("cool", "柔湿制冷", "moist_cool", icon="mdi:snowflake", capability_key="coolEx"),
+    DeclarativeSwitchSpec("highCool", "强智冷", "powerful_cool", icon="mdi:snowflake-alert", capability_key="highCoolEx"),
+    DeclarativeSwitchSpec("elecHeat", "辅热", "electric_heat", icon="mdi:heating-coil", capability_key="elecHeatEx"),
+    DeclarativeSwitchSpec("lamp", "灯光", "lamp", icon="mdi:lightbulb", on_value=0, off_value=1, capability_key="lampEx"),
+    DeclarativeSwitchSpec("uvc", "UVC 除菌", "uvc", icon="mdi:shield-sun", capability_key="uvcEx"),
+    DeclarativeSwitchSpec("voiceSet", "语音", "voice", icon="mdi:account-voice", capability_key="voiceSetEx"),
+    DeclarativeSwitchSpec("spaceClean", "空间净化", "space_clean", icon="mdi:air-purifier", capability_key="spaceCleanEx"),
+)
+
+AC_SPLIT_BINARY_SENSORS = (
+    DeclarativeBinarySensorSpec("ervMode", "新风运行", "fresh_air_running", device_class="running", on_values=(66,)),
+    DeclarativeBinarySensorSpec("alarmCode", "故障", "alarm", device_class="problem", nonzero=True),
+    DeclarativeBinarySensorSpec("filterReset", "滤网需更换", "filter_due", device_class="problem", on_values=(1,)),
+)
+
+AC_SPLIT_SENSORS = (
+    DeclarativeSensorSpec(
+        key="inhaleTemperature",
+        name_suffix="回风温度",
+        unique_suffix="intake_temperature",
+        device_class="temperature",
+        unit="°C",
+        state_class="measurement",
+        scale=0.5,
+        invalid_values=frozenset({255, 65535}),
+    ),
+    DeclarativeSensorSpec(
+        key="alarmCode",
+        name_suffix="故障码",
+        unique_suffix="alarm_code",
+        icon="mdi:alert-circle-outline",
+        invalid_values=frozenset(),
+    ),
+)
+
+AC_PROTOCOLS = {
+    DEVICE_SUBTYPE_AC_SPLIT_0900: {
+        "label": "AC-AirconCommon",
+        "categories": frozenset({CATEGORY_AC}),
+        "verification": VERIFICATION_LIVE,
+        "get_url": f"{API_BASE}ACDevGetStatusInfoAW",
+        "set_url": f"{API_BASE}ACDevSetStatusNewProtocol",
+        "default_params": {
+            "runStatus": 49,
+            "runMode": 66,
+            "setTemperature": 52,
+            "windSet": 65,
+        },
+        "control_params": {},
+        "merge_current_status_for_control": True,
+        "single_field_commands": False,
+        "safe_control_keys": AC_SPLIT_SAFE_CONTROL_KEYS,
+        "preset_to_air_volume": {},
+        "air_volume_to_preset": {},
+        "air_volume_steps": [],
+        "run_mode_to_option": {},
+        "option_to_run_mode": {},
+        "signature_keys": frozenset({"portraitWindSet", "cleanSetEx", "lampEx", "scene"}),
+        "dev_sub_type_prefixes": ("AIRCONCOMMON",),
+        "pin_by_dev_sub_type": True,
+        "extra_selects": AC_SPLIT_EXTRA_SELECTS,
+        "declarative_switches": AC_SPLIT_SWITCHES,
+        "declarative_binary_sensors": AC_SPLIT_BINARY_SENSORS,
+        "declarative_sensors": AC_SPLIT_SENSORS,
+        "climate_spec": AC_SPLIT_CLIMATE_SPEC,
+        "status_request_id": 100,
+        "set_request_id": 200,
+        "uses_status_all": False,
+        "status_identity_top_level": True,
+        "set_identity_top_level": True,
+        "use_xtoken_header": False,
+        "supports_fan_entity": False,
+        "supports_holiday_switch": False,
+    },
+    DEVICE_SUBTYPE_AC_DUCTED_0900: {
+        "label": "AC-Ducted",
+        "categories": frozenset({CATEGORY_AC}),
+        "verification": VERIFICATION_LIVE,
+        "get_url": f"{API_BASE}ACDevGetStatusInfoAW",
+        "set_url": f"{API_BASE}ACDevSetStatusInfoAW",
+        "default_params": {
+            "runStatus": 0,
+            "runMode": 3,
+            "setTemperature": 52,
+            "windSet": 10,
+            "muteMode": 0,
+        },
+        "control_params": {},
+        "merge_current_status_for_control": True,
+        "single_field_commands": False,
+        "safe_control_keys": AC_DUCTED_SAFE_CONTROL_KEYS,
+        "preset_to_air_volume": {},
+        "air_volume_to_preset": {},
+        "air_volume_steps": [],
+        "run_mode_to_option": {},
+        "option_to_run_mode": {},
+        "signature_keys": frozenset({"runStatus", "setTemperature", "windSet", "inhaleTemperature"}),
+        "extra_selects": (),
+        "declarative_switches": AC_DUCTED_SWITCHES,
+        "declarative_sensors": AC_DUCTED_SENSORS,
+        "climate_spec": AC_DUCTED_CLIMATE_SPEC,
+        "status_request_id": 100,
+        "set_request_id": 200,
+        "uses_status_all": False,
+        "status_identity_top_level": True,
+        "set_identity_top_level": True,
+        "use_xtoken_header": False,
+        "supports_fan_entity": False,
+        "supports_holiday_switch": False,
+    },
+}
+
+AC_SENSOR_KEYS_BY_SUBTYPE = {
+    DEVICE_SUBTYPE_AC_DUCTED_0900: (),
+    DEVICE_SUBTYPE_AC_SPLIT_0900: (),
+}

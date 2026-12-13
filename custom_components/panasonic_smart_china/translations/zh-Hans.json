@@ -2,18 +2,18 @@
   "config": {
     "step": {
       "user": {
-        "title": "登录松下账号",
-        "description": "请输入您的松下智能家电 App（中国版）账号密码。同一账号只创建一条集成，该账号下的所有新风设备共享同一次登录会话。",
+        "title": "登录松下智能家电账号",
+        "description": "请输入您的松下智能家电 App（中国大陆版）账号密码。同一账号只创建一条集成，该账号下的所有松下智能家电共享同一次登录会话。",
         "data": {
           "username": "手机号",
           "password": "密码"
         }
       },
       "devices": {
-        "title": "选择新风设备",
-        "description": "请选择要接入 Home Assistant 的一台或多台松下新风。之后可在集成的“配置”里增减设备。",
+        "title": "选择松下智能家电",
+        "description": "请选择要接入 Home Assistant 的一台或多台松下智能家电（暂未适配的品类默认不勾选）。之后可随时在集成的“配置”中增减设备。",
         "data": {
-          "devices": "新风设备"
+          "devices": "设备列表"
         }
       },
       "reauth_confirm": {
@@ -27,38 +27,40 @@
     "error": {
       "cannot_connect": "登录失败：请检查账号密码或网络连接",
       "no_devices_found": "未找到设备：请确认账号下已绑定设备",
-      "no_supported_devices_found": "未找到可用的新风设备：当前支持 0800/0850 分类下的 SmallERV 和 MidERV 设备",
+      "no_supported_devices_found": "未找到可用的松下智能家电设备",
       "token_generation_failed": "Token 生成失败：设备 ID 格式不正确",
-      "no_devices_selected": "请至少选择一台新风设备"
+      "no_devices_selected": "请至少选择一台设备"
     },
     "abort": {
       "already_configured": "该松下账号已添加。如需增减设备，请使用集成的“配置”。",
-      "reauth_successful": "重新认证成功"
+      "reauth_successful": "重新认证成功",
+      "no_devices_found": "该松下账号下未绑定任何设备",
+      "no_supported_devices_found": "该松下账号下未找到可用的设备"
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "本账号下的新风设备",
-        "description": "选择要由 Home Assistant 控制的新风。取消勾选的设备会从本集成中移除。",
+        "title": "本账号下的松下智能家电",
+        "description": "选择要由 Home Assistant 管理的松下智能家电。取消勾选的设备会从本集成中移除。",
         "data": {
-          "devices": "新风设备"
+          "devices": "设备列表"
         }
       }
     },
     "error": {
       "cannot_connect": "无法获取设备列表：会话可能已过期。请重试，或重新认证该集成。",
-      "no_devices_selected": "请至少选择一台新风设备",
+      "no_devices_selected": "请至少选择一台设备",
       "token_generation_failed": "Token 生成失败：设备 ID 格式不正确"
     },
     "abort": {
-      "no_supported_devices_found": "该账号下没有可用的新风设备"
+      "no_supported_devices_found": "该账号下没有可用的设备"
     }
   },
   "entity": {
     "fan": {
       "panasonic_erv": {
-        "name": "松下新风"
+        "name": "松下新风 / 净化"
       }
     }
   }

@@ -1,0 +1,231 @@
+"""Category 0100 refrigerator protocol (W472 / Fridge-42, Fridge-43, Fridge-55, NR-W461BF-TC).
+
+Sources:
+- Official 0100/Fridge-42 web control page on app.psmartcloud.com
+- Real-device verified community implementations:
+  rudyll/panasonic_smart_china_r PR #12 & PR #15,
+  nichwang88/panasonic_smart_china, mcdona1d/panasonic_smart_china PR #12.
+- IMPORTANT: Real-device testing confirmed ``FDevSetStatusInfo`` executes writes
+  while ``FDevSetStatusInfoMqtt`` returns empty success and is ignored.
+"""
+from __future__ import annotations
+
+from .base import (
+    API_BASE,
+    CATEGORY_FRIDGE,
+    VERIFICATION_LIVE,
+    DeclarativeBinarySensorSpec,
+    DeclarativeNumberSpec,
+    DeclarativeSensorSpec,
+    DeclarativeSwitchSpec,
+)
+
+DEVICE_SUBTYPE_FRIDGE_0100 = "FRIDGE_0100"
+
+FRIDGE_SAFE_CONTROL_KEYS = [
+    "PCTempSet",
+    "PCTempCur",
+    "PCTempCurAlarm",
+    "SCS1TempSet",
+    "SCS1TempCur",
+    "SCS1TempCurAlarm",
+    "SCS2TempSet",
+    "SCS2TempCur",
+    "SCS2TempCurAlarm",
+    "SCB1TempSet",
+    "SCB1TempCur",
+    "SCB1TempCurAlarm",
+    "SCB2TempSet",
+    "SCB2TempCur",
+    "SCB2TempCurAlarm",
+    "FCTempSet",
+    "FCTempCur",
+    "FCTempCurAlarm",
+    "quickFreeze",
+    "quickCooling",
+    "vacation",
+    "quickicing",
+    "icingStop",
+    "icingDeice",
+    "eraseOdor",
+    "ecoNaviSet",
+    "speed",
+    "RAModeCur",
+    "SAModeCur",
+    "bodyOperating",
+    "iceDetection",
+    "waterLack",
+    "silver",
+    "preservation",
+    "nanoe",
+    "freshFrozen",
+    "smartHumi",
+    "autoIcing",
+    "WCModeCur",
+    "SCB1ModeCur",
+    "SCB2ModeCur",
+    "SCB1ExtraMode",
+    "SCB2ExtraMode",
+    "PCGate1",
+    "PCGate2",
+    "SCGate",
+    "SCB1Gate",
+    "SCB2Gate",
+    "FCGate1",
+    "FCGate2",
+    "ICGate",
+    "gateAlarm",
+    "ecoMode",
+    "bodyOffline",
+    "waterFresh",
+    "PCMicroFreeze",
+    "SCS1DryStore",
+    "PCMilkStore",
+]
+
+FRIDGE_SCB1_EXTRA_MODES = {
+    0: "直接设温",
+    1: "-3°c微冻",
+    2: "养生五谷",
+    3: "高级干货",
+}
+
+FRIDGE_EXTRA_SELECTS = (
+    {
+        "field": "SCB1ExtraMode",
+        "options": FRIDGE_SCB1_EXTRA_MODES,
+        "require_present": True,
+        "suffix": "scb1_extra_mode",
+        "name_suffix": "变温室档位",
+        "icon": "mdi:fridge-variant",
+    },
+)
+
+FRIDGE_NUMBERS = (
+    DeclarativeNumberSpec(
+        key="PCTempSet",
+        name_suffix="冷藏室设定温度",
+        unique_suffix="pc_temp_set",
+        min_value=2,
+        max_value=7,
+        step=1,
+        unit="°C",
+        icon="mdi:thermometer",
+        device_class="temperature",
+    ),
+    DeclarativeNumberSpec(
+        key="FCTempSet",
+        name_suffix="冷冻室设定温度",
+        unique_suffix="fc_temp_set",
+        min_value=-25,
+        max_value=-14,
+        step=1,
+        unit="°C",
+        icon="mdi:snowflake-thermometer",
+        device_class="temperature",
+    ),
+    DeclarativeNumberSpec(
+        key="SCB1TempSet",
+        name_suffix="变温室设定温度",
+        unique_suffix="scb1_temp_set",
+        min_value=-25,
+        max_value=5,
+        step=1,
+        unit="°C",
+        icon="mdi:thermometer",
+        device_class="temperature",
+        extra_mode_key="SCB1ExtraMode",
+        extra_mode_writable_value=0,
+        floor_key="FCTempSet",
+    ),
+    DeclarativeNumberSpec(
+        key="SCS1TempSet",
+        name_suffix="变温室1设定温度",
+        unique_suffix="scs1_temp_set",
+        min_value=-25,
+        max_value=5,
+        step=1,
+        unit="°C",
+        icon="mdi:thermometer",
+        device_class="temperature",
+        floor_key="FCTempSet",
+    ),
+)
+
+FRIDGE_SWITCHES = (
+    DeclarativeSwitchSpec("nanoe", "纳诺怡", "nanoe", icon="mdi:atom"),
+    DeclarativeSwitchSpec("quickCooling", "快速冷却", "quick_cooling", icon="mdi:snowflake"),
+    DeclarativeSwitchSpec("quickFreeze", "极冻锁鲜", "quick_freeze", icon="mdi:snowflake-alert"),
+    DeclarativeSwitchSpec("autoIcing", "自动制冰", "auto_icing", icon="mdi:cube-outline"),
+    DeclarativeSwitchSpec("icingDeice", "制冰清洁", "icing_deice", icon="mdi:shimmer"),
+    DeclarativeSwitchSpec("smartHumi", "智能控湿", "smart_humi", icon="mdi:water-percent"),
+    DeclarativeSwitchSpec("ecoNaviSet", "节能导航", "eco_navi", icon="mdi:leaf"),
+)
+
+FRIDGE_SENSORS = (
+    DeclarativeSensorSpec("PCTempCur", "冷藏室温度", "pc_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("PCTempSet", "冷藏室设定", "pc_temp_set_val", device_class="temperature", unit="°C", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("FCTempCur", "冷冻室温度", "fc_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("FCTempSet", "冷冻室设定", "fc_temp_set_val", device_class="temperature", unit="°C", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("SCB1TempCur", "变温室温度", "scb1_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("SCB2TempCur", "变温室2温度", "scb2_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("SCS1TempCur", "变温室S1温度", "scs1_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("SCS2TempCur", "变温室S2温度", "scs2_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("bodyOperating", "运行状态", "body_operating", icon="mdi:fridge", invalid_values=frozenset({255})),
+)
+
+FRIDGE_BINARY_SENSORS = (
+    DeclarativeBinarySensorSpec("PCGate1", "冷藏室门1", "pc_gate_1", device_class="door"),
+    DeclarativeBinarySensorSpec("PCGate2", "冷藏室门2", "pc_gate_2", device_class="door"),
+    DeclarativeBinarySensorSpec("FCGate1", "冷冻室门1", "fc_gate_1", device_class="door"),
+    DeclarativeBinarySensorSpec("FCGate2", "冷冻室门2", "fc_gate_2", device_class="door"),
+    DeclarativeBinarySensorSpec("SCB1Gate", "变温室门1", "scb1_gate", device_class="door"),
+    DeclarativeBinarySensorSpec("SCB2Gate", "变温室门2", "scb2_gate", device_class="door"),
+    DeclarativeBinarySensorSpec("SCGate", "变温室门", "sc_gate", device_class="door"),
+    DeclarativeBinarySensorSpec("ICGate", "制冰室门", "ic_gate", device_class="door"),
+    DeclarativeBinarySensorSpec("gateAlarm", "门未关报警", "gate_alarm", device_class="problem"),
+    DeclarativeBinarySensorSpec("PCTempCurAlarm", "冷藏室温度报警", "pc_temp_alarm", device_class="problem"),
+    DeclarativeBinarySensorSpec("FCTempCurAlarm", "冷冻室温度报警", "fc_temp_alarm", device_class="problem"),
+    DeclarativeBinarySensorSpec("SCB1TempCurAlarm", "变温室温度报警", "scb1_temp_alarm", device_class="problem"),
+    DeclarativeBinarySensorSpec("waterLack", "制冰缺水", "water_lack", device_class="problem"),
+    DeclarativeBinarySensorSpec("bodyOffline", "设备离线", "body_offline", device_class="problem"),
+)
+
+FRIDGE_PROTOCOLS = {
+    DEVICE_SUBTYPE_FRIDGE_0100: {
+        "label": "Fridge-0100",
+        "categories": frozenset({CATEGORY_FRIDGE}),
+        "verification": VERIFICATION_LIVE,
+        "get_url": f"{API_BASE}FDevGetStatusInfo",
+        "set_url": f"{API_BASE}FDevSetStatusInfo",
+        "default_params": {},
+        "control_params": {},
+        "merge_current_status_for_control": True,
+        "single_field_commands": False,
+        "safe_control_keys": FRIDGE_SAFE_CONTROL_KEYS,
+        "preset_to_air_volume": {},
+        "air_volume_to_preset": {},
+        "air_volume_steps": [],
+        "run_mode_to_option": {},
+        "option_to_run_mode": {},
+        "signature_keys": frozenset({"PCTempCur", "FCTempCur", "PCTempSet", "FCTempSet"}),
+        "dev_sub_type_prefixes": ("FRIDGE", "NR-"),
+        "extra_selects": FRIDGE_EXTRA_SELECTS,
+        "declarative_numbers": FRIDGE_NUMBERS,
+        "declarative_switches": FRIDGE_SWITCHES,
+        "declarative_sensors": FRIDGE_SENSORS,
+        "declarative_binary_sensors": FRIDGE_BINARY_SENSORS,
+        "status_request_id": 1,
+        "set_request_id": 200,
+        "uses_status_all": False,
+        "status_identity_top_level": True,
+        "set_identity_top_level": True,
+        "use_xtoken_header": False,
+        "supports_fan_entity": False,
+        "supports_holiday_switch": False,
+    },
+}
+
+FRIDGE_SENSOR_KEYS_BY_SUBTYPE = {
+    DEVICE_SUBTYPE_FRIDGE_0100: (),
+}

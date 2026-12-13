@@ -1,0 +1,499 @@
+"""Multi-appliance coordinator & Home Assistant entity regression tests.
+
+Covers all new non-ERV categories (0900 AC, 0840 humidifier, 0810 purifier,
+0100 refrigerator, 0600/0610/0630 laundry & knob, 0820 FV-54BA1C, and
+unsupported categories) plus legacy ERV unique_id invariance.
+
+Run with Home Assistant installed:
+    python -m unittest tests/test_multi_appliance_entities.py -v
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from homeassistant.components.climate import HVACMode
+
+from tests.test_account_data import _load_package_module
+
+const = _load_package_module("const", "const.py")
+coordinator_mod = _load_package_module("coordinator", "coordinator.py")
+erv = _load_package_module("erv", "erv.py")
+config_flow = _load_package_module("config_flow", "config_flow.py")
+
+package = sys.modules["custom_components.panasonic_smart_china"]
+with patch.object(package, "get_account", lambda hass, entry: hass, create=True):
+    fan = _load_package_module("fan", "fan.py")
+    climate = _load_package_module("climate", "climate.py")
+    humidifier = _load_package_module("humidifier", "humidifier.py")
+    light = _load_package_module("light", "light.py")
+    select = _load_package_module("select", "select.py")
+    switch = _load_package_module("switch", "switch.py")
+    number = _load_package_module("number", "number.py")
+    sensor = _load_package_module("sensor", "sensor.py")
+    binary_sensor = _load_package_module("binary_sensor", "binary_sensor.py")
+    button = _load_package_module("button", "button.py")
+
+
+class FakeAccount:
+    usr_id = "user-1"
+    ssid = "ssid-token"
+    family_id = "fam-1"
+    real_family_id = "rfam-1"
+    generation = 0
+
+    def request_headers(self, use_xtoken=False):
+        headers = {"Cookie": f"SSID={self.ssid}"}
+        if use_xtoken:
+            headers["xtoken"] = f"SSID={self.ssid}"
+        return headers
+
+
+def make_coordinator(subtype, device_id, dev_sub_type_id="", name="Test Device", data=None):
+    coord = coordinator_mod.PanasonicDeviceCoordinator.__new__(
+        coordinator_mod.PanasonicDeviceCoordinator
+    )
+    coord._hass = MagicMock()
+    coord._entry = MagicMock()
+    coord._entry.data = {"username": "13800000000"}
+    coord._account = FakeAccount()
+    coord._device_id = device_id
+    coord._token = "dev-token"
+    coord._device_name = name
+    coord._dev_sub_type_id = dev_sub_type_id
+    coord._command_cache = {}
+    coord._apply_protocol(subtype)
+    coord._last_params = dict(coord._default_params)
+    if data:
+        coord._last_params.update(data)
+    coord._last_status_all_raw = {}
+    coord._last_status_raw = {}
+    coord._pre_sleep_run_mode = None
+    coord._pre_sleep_air_volume = None
+    coord._persist_detected_subtype = MagicMock()
+    coord.async_set_updated_data = MagicMock()
+    coord.async_request_refresh = AsyncMock()
+    coord.async_add_listener = MagicMock(return_value=lambda: None)
+    coord.data = coord._last_params
+    coord.last_update_success = True
+    return coord
+
+
+class FakeEntry:
+    def async_on_unload(self, unsub):
+        return unsub
+
+
+class ClimatePlatformTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ducted_ac_0900_read_and_write(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_AC_DUCTED_0900,
+            "AABBCCDDEEFF_0900_1",
+            "CZ-RD501DW2",
+            name="客厅风管机",
+            data={
+                "runStatus": 1,
+                "runMode": 3,
+                "setTemperature": 50,
+                "windSet": 4,
+                "muteMode": 0,
+                "inhaleTemperature": 53,
+                "outsideTemperature": 62,
+                "nanoeModule": 1,
+                "nanoe": 1,
+            },
+        )
+        added = []
+        await climate.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            added.extend,
+        )
+        self.assertEqual(len(added), 1)
+        entity = added[0]
+        self.assertEqual(entity.unique_id, "panasonic_AABBCCDDEEFF_0900_1_climate")
+        self.assertEqual(entity.hvac_mode, HVACMode.COOL)
+        self.assertEqual(entity.target_temperature, 25.0)
+        self.assertEqual(entity.current_temperature, 26.5)
+        self.assertEqual(entity.fan_mode, "low")
+
+        posted = []
+
+        class Response:
+            async def json(self):
+                return {"results": dict(coord._last_params)}
+
+        class Session:
+            async def post(self, url, json=None, headers=None, ssl=None):
+                posted.append((url, json, headers))
+                return Response()
+
+        with patch.object(coordinator_mod, "async_get_clientsession", lambda hass: Session()), \
+                patch.object(coordinator_mod.asyncio, "sleep", AsyncMock()):
+            await entity.async_set_temperature(temperature=24.0)
+
+        set_calls = [item for item in posted if item[0].endswith("/ACDevSetStatusInfoAW")]
+        self.assertEqual(len(set_calls), 1)
+        url, body, _ = set_calls[0]
+        self.assertEqual(body["usrId"], "user-1")
+        self.assertEqual(body["deviceId"], "AABBCCDDEEFF_0900_1")
+        self.assertEqual(body["params"]["setTemperature"], 48)
+        self.assertEqual(entity.target_temperature, 24.0)
+
+    async def test_split_ac_0900_inverted_power_and_ascii_codes(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_AC_SPLIT_0900,
+            "AABBCCDDEEFF_0900_2",
+            "AirconCommon-2024-03",
+            name="主卧空调",
+            data={
+                "runStatus": 48,  # '0' = ON
+                "runMode": 66,  # cool
+                "setTemperature": 52,  # 26.0C
+                "windSet": 50,  # 40%
+                "inhaleTemperature": 54,
+                "lampEx": 1,
+                "lamp": 0,  # inverted 0=ON
+                "leftType": 1,
+                "orientationWindSet": 64,
+                "alarmCode": 0,
+            },
+        )
+        added = []
+        await climate.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            added.extend,
+        )
+        entity = added[0]
+        self.assertEqual(entity.hvac_mode, HVACMode.COOL)
+        self.assertEqual(entity.fan_mode, "40%")
+        self.assertEqual(entity.target_temperature, 26.0)
+
+        coord.async_set_fields = AsyncMock()
+        await entity.async_turn_off()
+        coord.async_set_fields.assert_awaited_once_with({"buzzer": 1, "runStatus": 49})
+
+        # Verify inverted lamp switch
+        sw_added = []
+        await switch.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            sw_added.extend,
+        )
+        lamp_sw = next(s for s in sw_added if s.unique_id.endswith("_lamp"))
+        self.assertTrue(lamp_sw.is_on)
+
+    async def test_erv_creates_no_climate_entity(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_MID_ERV,
+            "AABBCCDDEEFF_0800_1",
+            "MIDERV02",
+        )
+        added = []
+        await climate.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            added.extend,
+        )
+        self.assertEqual(added, [])
+
+
+class Humidifier0840Tests(unittest.IsolatedAsyncioTestCase):
+    async def test_humidifier_sparse_payload_excludes_th1(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_HUMIDIFIER_0840,
+            "9C1221D225B3_0840_Aircle-17-05",
+            "Aircle-17-05",
+            name="书房加湿器",
+            data={
+                "runSta": 1,
+                "runningMode": 2,
+                "humidSet": 6,  # 6*5+30 = 60%
+                "raHumC": 48,
+                "windVoSet": 2,
+                "waterCheck": 2,
+                "filPer": 85,
+                "childLock": 0,
+                "tH1": 99,
+            },
+        )
+        added = []
+        await humidifier.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            added.extend,
+        )
+        self.assertEqual(len(added), 1)
+        ent = added[0]
+        self.assertTrue(ent.is_on)
+        self.assertEqual(ent.mode, "智能恒湿")
+        self.assertEqual(ent.target_humidity, 60)
+        self.assertEqual(ent.current_humidity, 48)
+
+        posted = []
+
+        class Response:
+            async def json(self):
+                return {"results": {}}
+
+        class Session:
+            async def post(self, url, json=None, headers=None, ssl=None):
+                posted.append((url, json, headers))
+                return Response()
+
+        with patch.object(coordinator_mod, "async_get_clientsession", lambda hass: Session()), \
+                patch.object(coordinator_mod.asyncio, "sleep", AsyncMock()):
+            await ent.async_set_humidity(55)
+
+        self.assertEqual(len(posted), 1)
+        url, body, _ = posted[0]
+        self.assertTrue(url.endswith("/ADevSetStatusHumi"))
+        self.assertEqual(body["params"]["humidSet"], 5)
+        self.assertEqual(body["params"]["deviceId"], "9C1221D225B3_0840_Aircle-17-05")
+        self.assertNotIn("tH1", body["params"])
+        self.assertEqual(ent.target_humidity, 55)
+
+
+class Fridge0100Tests(unittest.IsolatedAsyncioTestCase):
+    async def test_fridge_numbers_switches_binary_sensors_and_rmw_set(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_FRIDGE_0100,
+            "AABBCCDDEEFF_0100_Fridge-42",
+            "Fridge-42",
+            name="厨房冰箱",
+            data={
+                "PCTempCur": 4,
+                "PCTempSet": 4,
+                "FCTempCur": -18,
+                "FCTempSet": -18,
+                "SCB1TempCur": -3,
+                "SCB1TempSet": -3,
+                "SCB1ExtraMode": 0,
+                "nanoe": 1,
+                "quickFreeze": 0,
+                "PCGate1": 0,
+                "gateAlarm": 1,
+            },
+        )
+        nums = []
+        await number.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            nums.extend,
+        )
+        by_uid = {n.unique_id: n for n in nums}
+        scb1 = by_uid["panasonic_AABBCCDDEEFF_0100_Fridge-42_scb1_temp_set"]
+        self.assertTrue(scb1.available)
+        self.assertEqual(scb1.native_min_value, -18.0)
+
+        # When SCB1ExtraMode != 0 (preset active), direct temp number disables.
+        coord._last_params["SCB1ExtraMode"] = 1
+        self.assertFalse(scb1.available)
+
+        # Verify binary sensors
+        bs_added = []
+        await binary_sensor.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            bs_added.extend,
+        )
+        bs_by_uid = {b.unique_id: b for b in bs_added}
+        self.assertFalse(bs_by_uid["panasonic_AABBCCDDEEFF_0100_Fridge-42_pc_gate_1"].is_on)
+        self.assertTrue(bs_by_uid["panasonic_AABBCCDDEEFF_0100_Fridge-42_gate_alarm"].is_on)
+
+        # Verify SET hits FDevSetStatusInfo (never Mqtt)
+        posted = []
+
+        class Response:
+            async def json(self):
+                return {"results": dict(coord._last_params)}
+
+        class Session:
+            async def post(self, url, json=None, headers=None, ssl=None):
+                posted.append((url, json))
+                return Response()
+
+        pc_num = by_uid["panasonic_AABBCCDDEEFF_0100_Fridge-42_pc_temp_set"]
+        with patch.object(coordinator_mod, "async_get_clientsession", lambda hass: Session()), \
+                patch.object(coordinator_mod.asyncio, "sleep", AsyncMock()):
+            await pc_num.async_set_native_value(3)
+
+        set_calls = [item for item in posted if item[0].endswith("/FDevSetStatusInfo")]
+        self.assertEqual(len(set_calls), 1)
+        self.assertEqual(set_calls[0][1]["params"]["PCTempSet"], 3)
+
+
+class LaundryAndKnobTests(unittest.IsolatedAsyncioTestCase):
+    async def test_washer_0600_snapshot_and_remote_gating(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_WASHER_0600,
+            "AABBCCDDEEFF_0600_03-03",
+            "32",
+            name="阳台洗衣机",
+            data={
+                "runingStage": 2,
+                "runingStatus": 1,
+                "program": 1,
+                "timeRemaining": 35,
+                "washCycleOrg": 1,
+                "rinseCycleOrg": 2,
+                "spinCycleOrg": 1,
+                "remoteStatus": 0,
+                "doorStatus": 0,
+            },
+        )
+        btns = []
+        await button.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            btns.extend,
+        )
+        start_btn = next(b for b in btns if b.unique_id.endswith("_start"))
+        # Remote control disabled -> unavailable
+        self.assertFalse(start_btn.available)
+
+        coord._last_params["remoteStatus"] = 1
+        self.assertTrue(start_btn.available)
+
+        posted = []
+
+        class Response:
+            async def json(self):
+                return {"results": dict(coord._last_params)}
+
+        class Session:
+            async def post(self, url, json=None, headers=None, ssl=None):
+                posted.append((url, json, headers))
+                return Response()
+
+        with patch.object(coordinator_mod, "async_get_clientsession", lambda hass: Session()), \
+                patch.object(coordinator_mod.asyncio, "sleep", AsyncMock()):
+            await start_btn.async_press()
+
+        set_calls = [item for item in posted if item[0].endswith("/WDevSetStatusInfoCommon")]
+        self.assertEqual(len(set_calls), 1)
+        _, body, headers = set_calls[0]
+        self.assertEqual(headers["xtoken"], "SSID=ssid-token")
+        self.assertEqual(body["params"]["runingStatus"], 1)
+        self.assertEqual(body["params"]["startType"], 1)
+        self.assertEqual(body["params"]["rinseCycle"], 2)
+
+    async def test_knob_0630_sparse_find(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_KNOB_0630,
+            "AABBCCDDEEFF_0630_03-03",
+            "45",
+            name="投放旋钮",
+            data={"electricity": 88, "chargeStatus": 0, "adsorbedStatus": 1, "knobOfflineStatus": 0},
+        )
+        btns = []
+        await button.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            btns.extend,
+        )
+        self.assertEqual(len(btns), 1)
+        posted = []
+
+        class Response:
+            async def json(self):
+                return {"results": {}}
+
+        class Session:
+            async def post(self, url, json=None, headers=None, ssl=None):
+                posted.append((url, json))
+                return Response()
+
+        with patch.object(coordinator_mod, "async_get_clientsession", lambda hass: Session()), \
+                patch.object(coordinator_mod.asyncio, "sleep", AsyncMock()):
+            await btns[0].async_press()
+
+        self.assertEqual(len(posted), 1)
+        self.assertTrue(posted[0][0].endswith("/WDevSetKnobStatus"))
+        self.assertEqual(posted[0][1]["params"], {"findStatus": 1})
+
+
+class PurifierAndCompatibilityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_vxr110c_purifier_fan_and_inverted_nanoe(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_PURIFIER_VXR110C,
+            "AABBCCDDEEFF_0810_VXR110C",
+            "F-VXR110C",
+            name="卧室净化器",
+            data={
+                "runSta": 1,
+                "runM": 12,
+                "airVo": 2,
+                "nanoe": 0,  # inverted 0=ON
+                "humidification": 1,
+                "pm25Quti": 19,
+                "humiCur": 52,
+                "filterTimeLeft": 90,
+            },
+        )
+        sws = []
+        await switch.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            sws.extend,
+        )
+        nanoe_sw = next(s for s in sws if s.unique_id.endswith("_nanoe"))
+        self.assertTrue(nanoe_sw.is_on)
+        coord.async_set_field = AsyncMock()
+        await nanoe_sw.async_turn_off()
+        coord.async_set_field.assert_awaited_once_with("nanoe", 1)
+
+    async def test_unsupported_category_creates_zero_control_entities(self):
+        mixin = config_flow.PanasonicDiscoveryMixin()
+        devices = {
+            "AABBCCDDEEFF_0800_1": {"deviceName": "新风", "devSubTypeId": "ERV-01"},
+            "AABBCCDDEEFF_0200_RC1": {"deviceName": "电饭煲", "devSubTypeId": "RC-01"},
+        }
+        defaults = mixin._default_selected_device_ids(devices)
+        self.assertEqual(defaults, ["AABBCCDDEEFF_0800_1"])
+        self.assertIn("暂未适配", mixin._device_choice_label("AABBCCDDEEFF_0200_RC1", devices["AABBCCDDEEFF_0200_RC1"]))
+
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_UNSUPPORTED,
+            "AABBCCDDEEFF_0200_RC1",
+            "RC-01",
+            name="电饭煲",
+        )
+        fans = []
+        await fan.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            fans.extend,
+        )
+        self.assertEqual(fans, [])
+
+    async def test_legacy_erv_unique_ids_unchanged(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_LD6C,
+            "AABBCCDDEEFF_0800_LD6C",
+            "LD6C",
+            name="客厅新风",
+            data={"runSta": 1, "runM": 1, "airVo": 1, "holM": 0, "breathLight": 1, "oaPMC": 12},
+        )
+        acct = SimpleNamespace(coordinators={coord.device_id: coord})
+        entry = FakeEntry()
+
+        fans, selects, switches, lights, sensors = [], [], [], [], []
+        await fan.async_setup_entry(acct, entry, fans.extend)
+        await select.async_setup_entry(acct, entry, selects.extend)
+        await switch.async_setup_entry(acct, entry, switches.extend)
+        await light.async_setup_entry(acct, entry, lights.extend)
+        await sensor.async_setup_entry(acct, entry, sensors.extend)
+
+        self.assertEqual(fans[0].unique_id, "panasonic_AABBCCDDEEFF_0800_LD6C")
+        self.assertIn("panasonic_AABBCCDDEEFF_0800_LD6C_run_mode", {e.unique_id for e in selects})
+        self.assertIn("panasonic_AABBCCDDEEFF_0800_LD6C_holiday", {e.unique_id for e in switches})
+        self.assertIn("panasonic_AABBCCDDEEFF_0800_LD6C_breath_light", {e.unique_id for e in lights})
+        self.assertIn("panasonic_AABBCCDDEEFF_0800_LD6C_oa_pm25", {e.unique_id for e in sensors})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,18 +1,65 @@
-from homeassistant.components.switch import SwitchEntity
+"""Switch platform for Panasonic Smart China appliances."""
+from __future__ import annotations
+
+from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import get_account
 
+_DEVICE_CLASS_MAP = {
+    "outlet": SwitchDeviceClass.OUTLET,
+    "switch": SwitchDeviceClass.SWITCH,
+}
+
+
+def _should_add_switch(coordinator, spec) -> bool:
+    if not coordinator.supports_control_field(spec.key):
+        return False
+    if spec.capability_key:
+        raw_cap = coordinator.field_value(spec.capability_key)
+        try:
+            if raw_cap is None or int(raw_cap) == 0:
+                return False
+        except (TypeError, ValueError):
+            return False
+    if spec.require_present:
+        data = coordinator.data or {}
+        if spec.key not in data:
+            return False
+        raw = data.get(spec.key)
+        try:
+            if raw is None or int(raw) == 255:
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    """Set up Panasonic ERV switch entities."""
+    """Set up Panasonic Smart China switch entities."""
     account = get_account(hass, entry)
-    entities = [
-        PanasonicERVHolidaySwitch(coordinator)
-        for coordinator in account.coordinators.values()
-        if coordinator.supports_holiday_switch
-    ]
-    async_add_entities(entities)
+    added: set[tuple[str, str]] = set()
+
+    def _add_entities() -> None:
+        entities = []
+        for coordinator in account.coordinators.values():
+            holiday_key = (coordinator.device_id, "holiday")
+            if holiday_key not in added and coordinator.supports_holiday_switch:
+                added.add(holiday_key)
+                entities.append(PanasonicERVHolidaySwitch(coordinator))
+            for spec in getattr(coordinator, "declarative_switches", ()):
+                sw_key = (coordinator.device_id, spec.unique_suffix)
+                if sw_key not in added and _should_add_switch(coordinator, spec):
+                    added.add(sw_key)
+                    entities.append(PanasonicDeclarativeSwitch(coordinator, spec))
+        if entities:
+            async_add_entities(entities)
+
+    _add_entities()
+    for coordinator in account.coordinators.values():
+        add_listener = getattr(coordinator, "async_add_listener", None)
+        if add_listener is not None:
+            entry.async_on_unload(add_listener(_add_entities))
 
 
 class PanasonicERVHolidaySwitch(CoordinatorEntity, SwitchEntity):
@@ -49,3 +96,57 @@ class PanasonicERVHolidaySwitch(CoordinatorEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         await self.coordinator.async_set_field("holM", 0)
+
+
+class PanasonicDeclarativeSwitch(CoordinatorEntity, SwitchEntity):
+    """Declarative boolean switch for purifiers, humidifiers, AC, fridges, laundry."""
+
+    def __init__(self, coordinator, spec) -> None:
+        super().__init__(coordinator)
+        self._spec = spec
+        self._attr_name = f"{coordinator.device_name} {spec.name_suffix}"
+        self._attr_unique_id = f"panasonic_{coordinator.device_id}_{spec.unique_suffix}"
+        self._attr_device_info = coordinator.ha_device_info
+        if spec.icon:
+            self._attr_icon = spec.icon
+        if spec.device_class in _DEVICE_CLASS_MAP:
+            self._attr_device_class = _DEVICE_CLASS_MAP[spec.device_class]
+
+    @property
+    def available(self) -> bool:
+        if not (
+            self.coordinator.last_update_success
+            and self.coordinator.supports_control_field(self._spec.key)
+        ):
+            return False
+        if self._spec.require_remote_key:
+            raw_remote = self.coordinator.field_value(self._spec.require_remote_key)
+            try:
+                if raw_remote is None or int(raw_remote) != 1:
+                    return False
+            except (TypeError, ValueError):
+                return False
+        return True
+
+    @property
+    def is_on(self) -> bool | None:
+        raw = self.coordinator.field_value(self._spec.key)
+        if raw in (None, ""):
+            return None
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return None
+        if value == 255:
+            return None
+        if value == self._spec.on_value:
+            return True
+        if value == self._spec.off_value:
+            return False
+        return None
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.coordinator.async_set_field(self._spec.key, self._spec.on_value)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.coordinator.async_set_field(self._spec.key, self._spec.off_value)

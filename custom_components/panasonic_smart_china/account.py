@@ -36,7 +36,7 @@ from .const import (
 )
 
 if TYPE_CHECKING:
-    from .erv import PanasonicERVCoordinator
+    from .coordinator import PanasonicDeviceCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -134,18 +134,18 @@ class PanasonicAccount:
         self.hass = hass
         self.entry = entry
         self.session = PanasonicAccountSession(hass, entry)
-        self.coordinators: dict[str, PanasonicERVCoordinator] = {}
+        self.coordinators: dict[str, PanasonicDeviceCoordinator] = {}
 
     def device_name(self, device_id: str) -> str:
         record = (self.entry.data.get(CONF_DEVICES) or {}).get(device_id) or {}
         return record.get(CONF_DEVICE_NAME) or device_id
 
     async def async_setup(self) -> None:
-        from .erv import PanasonicERVCoordinator
+        from .coordinator import PanasonicDeviceCoordinator
 
         devices = self.entry.data.get(CONF_DEVICES) or {}
         for device_id, info in devices.items():
-            coordinator = PanasonicERVCoordinator(
+            coordinator = PanasonicDeviceCoordinator(
                 self.hass,
                 self.entry,
                 self.session,
