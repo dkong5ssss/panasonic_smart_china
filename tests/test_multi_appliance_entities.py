@@ -542,6 +542,29 @@ class PurifierAndCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         yuba_coord._last_status_error = "timeout"
         self.assertEqual(comm_yuba.native_value, "轮询异常：timeout")
 
+    async def test_yuba_jdbqvl2_auto_migrates_from_cabinet_and_exposes_light(self):
+        coord = make_coordinator(
+            "CABINET",
+            "AABBCCDDEEFF_0820_Aircle-05-15",
+            "JDBQVL2",
+            name="主卫浴霸",
+            data={"runM": 0, "lightSet": 0, "timeSet": 0, "alarmStatus": 0},
+        )
+        pinned = coord._pinned_subtype()
+        self.assertEqual(pinned, const.DEVICE_SUBTYPE_YUBA_JDBQVL2)
+        coord._apply_protocol(pinned)
+        self.assertEqual(coord.device_subtype, const.DEVICE_SUBTYPE_YUBA_JDBQVL2)
+        self.assertTrue(coord._uses_status_all)
+        lights = []
+        await light.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            lights.extend,
+        )
+        self.assertEqual(len(lights), 1)
+        self.assertTrue(lights[0].unique_id.endswith("_light"))
+        self.assertFalse(lights[0].is_on)
+
 
 if __name__ == "__main__":
     unittest.main()

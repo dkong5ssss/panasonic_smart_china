@@ -63,6 +63,8 @@ class MultiApplianceProtocolTests(unittest.TestCase):
             ),
             ("AABBCCDDEEFF_0820_RB20VL1", {"devSubTypeId": "FV-RB20VL1"}, const.DEVICE_SUBTYPE_YUBA),
             ("AABBCCDDEEFF_0820_54BA1C", {"devSubTypeId": "54BA1C"}, const.DEVICE_SUBTYPE_YUBA_54BA1C),
+            ("AABBCCDDEEFF_0820_Aircle-05-15", {"devSubTypeId": "JDBQVL2"}, const.DEVICE_SUBTYPE_YUBA_JDBQVL2),
+            ("AABBCCDDEEFF_0820_JDBQVL2", {"devSubTypeId": "FV-JDBQVL2"}, const.DEVICE_SUBTYPE_YUBA_JDBQVL2),
             # Air Purifiers (0810) & Air Cleaner (0830)
             ("AABBCCDDEEFF_0810_PXP60C", {"devSubTypeId": "F-PXP60C"}, const.DEVICE_SUBTYPE_PURIFIER_PXP60C),
             ("AABBCCDDEEFF_0810_63C8PX", {"devSubTypeId": "63C8PX"}, const.DEVICE_SUBTYPE_PURIFIER_PXP60C),
@@ -169,6 +171,14 @@ class MultiApplianceProtocolTests(unittest.TestCase):
         self.assertTrue(proto["get_url"].endswith("/ADevGetStatusInfoLD5CX"))
         self.assertTrue(proto["set_url"].endswith("/ADevSetStatusInfoLD5C"))
         self.assertEqual(proto["run_mode_to_option"][5], "严寒模式")
+
+    def test_yuba_jdbqvl2_uses_status_all_and_warm_temp_casing(self):
+        proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_YUBA_JDBQVL2]
+        self.assertTrue(proto["uses_status_all"])
+        self.assertTrue(proto["pin_by_dev_sub_type"])
+        self.assertIn("warmTempSet", proto["signature_keys"])
+        self.assertIn("warmTempset", proto["signature_keys"])
+        self.assertTrue(proto["set_url"].endswith("/ADevSetStatusInfoFV54BA1C"))
 
     def test_device_token_formula_preserves_suffix_case(self):
         """Mixed-case suffixes (Fridge-42, Aircle-05-15) must not be uppercased."""

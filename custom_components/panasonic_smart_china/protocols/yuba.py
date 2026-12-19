@@ -11,6 +11,7 @@ from __future__ import annotations
 from .base import (
     API_BASE,
     CATEGORY_YUBA,
+    VERIFICATION_EXPERIMENTAL,
     VERIFICATION_LIVE,
     VERIFICATION_PROTOCOL,
     DeclarativeLightSpec,
@@ -20,6 +21,7 @@ YUBA_DEVICE_CATEGORY = CATEGORY_YUBA
 
 DEVICE_SUBTYPE_YUBA = "YUBA"
 DEVICE_SUBTYPE_YUBA_54BA1C = "YUBA_54BA1C"
+DEVICE_SUBTYPE_YUBA_JDBQVL2 = "YUBA_JDBQVL2"
 
 RUN_MODE_STANDBY = "待机"
 RUN_MODE_HEAT = "取暖"
@@ -139,6 +141,7 @@ YUBA_ALARM_STATUS_MAP = {
 YUBA_SIGNATURE_KEYS = frozenset(
     {
         "warmTempset",
+        "warmTempSet",
         "lightSet",
         "windKindSet",
         "windDirectionSet",
@@ -332,9 +335,55 @@ YUBA_PROTOCOLS = {
         "supports_holiday_switch": False,
         "has_yuba_sensors": True,
     },
+    DEVICE_SUBTYPE_YUBA_JDBQVL2: {
+        "label": "YUBA-JDBQVL2",
+        "categories": frozenset({CATEGORY_YUBA}),
+        "verification": VERIFICATION_EXPERIMENTAL,
+        "get_url": f"{API_BASE}UsrGetBindDevInfo",
+        "set_url": f"{API_BASE}ADevSetStatusInfoFV54BA1C",
+        "default_params": DEFAULT_YUBA_PARAMS,
+        "control_params": YUBA_SET_DEFAULT_PARAMS,
+        "merge_current_status_for_control": False,
+        "single_field_commands": True,
+        "safe_control_keys": YUBA_SAFE_CONTROL_KEYS,
+        "control_bean_keys": YUBA_CONTROL_BEAN_KEYS,
+        "preset_to_air_volume": {},
+        "air_volume_to_preset": {},
+        "air_volume_steps": [],
+        "run_mode_to_option": YUBA_RUN_MODE_TO_OPTION,
+        "option_to_run_mode": YUBA_OPTION_TO_RUN_MODE,
+        "power_via_run_mode": True,
+        "standby_run_mode": 0x00,
+        "default_on_run_mode": 0x26,
+        "signature_keys": YUBA_SIGNATURE_KEYS,
+        "raw_signature_keys": YUBA_SIGNATURE_KEYS,
+        "min_signature_score": 2,
+        "probe_priority": 1,
+        "dev_sub_type_prefixes": ("JDBQVL2", "FV-JDBQVL2"),
+        "pin_by_dev_sub_type": True,
+        "extra_selects": YUBA_EXTRA_SELECTS,
+        "lights": YUBA_LIGHTS,
+        "status_request_id": 2,
+        "set_request_id": 0,
+        "uses_status_all": True,
+        "status_all_field_map": YUBA_STATUS_ALL_FIELD_MAP,
+        "status_identity_top_level": True,
+        "set_field_name_map": YUBA_SET_FIELD_NAME_MAP,
+        "set_identity_top_level": True,
+        "use_xtoken_header": True,
+        "referer_template": (
+            "https://app.psmartcloud.com/ca/cn/0820/RB20VL1/index.html"
+            "?deviceId={device_id}&usrId={usr_id}&SSID={ssid}"
+            "&devType={dev_type}&deviceName={device_name}"
+        ),
+        "supports_fan_entity": False,
+        "supports_holiday_switch": False,
+        "has_yuba_sensors": True,
+    },
 }
 
 YUBA_SENSOR_KEYS_BY_SUBTYPE = {
     DEVICE_SUBTYPE_YUBA: (),
     DEVICE_SUBTYPE_YUBA_54BA1C: (),
+    DEVICE_SUBTYPE_YUBA_JDBQVL2: (),
 }
