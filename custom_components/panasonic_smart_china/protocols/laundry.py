@@ -118,6 +118,18 @@ DRYER_COMMON_PROGRAMS = {
 DRY_STYLE_MAP = {1: "节能", 2: "快速"}
 DRY_MODE_MAP = {0: "无", 1: "熨衣", 2: "即穿", 3: "入柜", 4: "暖衣"}
 DRY_TEMP_MAP = {1: "40℃", 2: "45℃", 3: "50℃", 4: "55℃", 5: "60℃", 6: "65℃"}
+WASH_TEMP_MAP = {
+    0: "冷水",
+    1: "30℃",
+    2: "40℃",
+    3: "50℃",
+    4: "60℃",
+    6: "70℃",
+    7: "80℃",
+    8: "90℃",
+    9: "95℃",
+    10: "100℃",
+}
 
 # Status BD158 key -> WDevSetStatusInfoCommon snapshot key
 LAUNDRY_STATUS_TO_SET_MAP = {
@@ -233,8 +245,8 @@ LAUNDRY_COMMON_SENSORS = (
     DeclarativeSensorSpec("runingStage", "运行阶段", "run_stage", icon="mdi:washing-machine", value_map=LAUNDRY_RUN_STAGE, invalid_values=frozenset({255})),
     DeclarativeSensorSpec("runingStatus", "运行状态", "run_status", icon="mdi:play-pause", value_map=LAUNDRY_RUN_STATUS, invalid_values=frozenset({255})),
     DeclarativeSensorSpec("program", "当前程序", "program", icon="mdi:format-list-bulleted", value_map=LAUNDRY_PROGRAMS, invalid_values=frozenset({255})),
-    DeclarativeSensorSpec("timeRemaining", "剩余时间", "time_remaining", device_class="duration", unit="min", icon="mdi:timer-outline", invalid_values=frozenset({65535}), fallback_keys=("remainTime",)),
-    DeclarativeSensorSpec("temperature", "设定温度", "temperature", device_class="temperature", unit="°C", invalid_values=frozenset({255})),
+    DeclarativeSensorSpec("timeRemaining", "剩余时间", "time_remaining", device_class="duration", unit="min", icon="mdi:timer-outline", invalid_values=frozenset({65535}), fallback_keys=("runingTimeResidual", "remainTime")),
+    DeclarativeSensorSpec("temperature", "设定温度", "temperature", icon="mdi:thermometer", value_map=WASH_TEMP_MAP, invalid_values=frozenset({255})),
     DeclarativeSensorSpec("errorCode", "故障码", "error_code", icon="mdi:alert-circle-outline", invalid_values=frozenset()),
 )
 
