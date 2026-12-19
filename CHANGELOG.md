@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.1
+
+- **洗衣机 / 烘干机（`0600` / `0610`，PR #20，Refs #19）**：
+  - 对照松下官方 `0600/42` 控制页脚本，`LAUNDRY_COMMON_SENSORS` 中的 `timeRemaining` 补充 `runingTimeResidual` 作为首选回退键（修复运行中未生成剩余时间实体的问题）。
+  - 新增 `WASH_TEMP_MAP`（`0=冷水, 1=30℃, 2=40℃, 3=50℃, 4=60℃, 6=70℃, 7=80℃, 8=90℃, 9=95℃, 10=100℃`），并将 `temperature` 传感器调整为枚举文本显示（移除 `device_class="temperature"` 与 `unit="°C"`，与 `dryTemp` 一致），修复设定 `40℃`/`60℃` 误显示为 `2°C`/`4°C` 的问题。
+- **风暖浴霸（`0820`，PR #21，Refs #16）**：
+  - 基于实机诊断包新增 `YUBA_JDBQVL2` 协议（通过 `devSubTypeId` 前缀 `JDBQVL2` / `FV-JDBQVL2` 自动固定，存量误识别为 `CABINET` 的设备在升级后首次轮询自动迁移）。
+  - 读取方式使用 `uses_status_all=True`（`UsrGetBindDevInfo` 的完整 48 字段 `status_all`），补全 `warmTempSet` 大写签名并放行 `light.py` 创建照明 `light` 实体；写端点沿用 `ADevSetStatusInfoFV54BA1C` 单字段 `lightSet` 控制（标记为 `experimental`，待实机验证写入效果）。
+
 ## 2.1.0
 
 - **集成内一键诊断（面向普通用户）**：
