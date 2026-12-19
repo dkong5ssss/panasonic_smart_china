@@ -381,6 +381,40 @@ class LaundryAndKnobTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["params"]["startType"], 1)
         self.assertEqual(body["params"]["rinseCycle"], 2)
 
+    async def test_washer_0600_remaining_time_and_temp_mapping(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_WASHER_0600,
+            "AABBCCDDEEFF_0600_03-03",
+            "32",
+            name="阳台洗衣机",
+            data={
+                "runingStage": 2,
+                "runingStatus": 1,
+                "program": 1,
+                "runingTimeResidual": 42,
+                "temperature": 2,
+            },
+        )
+        sensors = []
+        await sensor.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            sensors.extend,
+        )
+        remaining = next(s for s in sensors if s.unique_id.endswith("_time_remaining"))
+        temp = next(s for s in sensors if s.unique_id.endswith("_temperature"))
+        self.assertEqual(remaining.native_value, 42)
+        self.assertEqual(temp.native_value, "40℃")
+        self.assertFalse(hasattr(temp, "_attr_device_class"))
+        self.assertFalse(hasattr(temp, "_attr_native_unit_of_measurement"))
+
+        coord.data["temperature"] = 0
+        self.assertEqual(temp.native_value, "冷水")
+        coord.data["temperature"] = 4
+        self.assertEqual(temp.native_value, "60℃")
+        coord.data["temperature"] = 9
+        self.assertEqual(temp.native_value, "95℃")
+
     async def test_knob_0630_sparse_find(self):
         coord = make_coordinator(
             const.DEVICE_SUBTYPE_KNOB_0630,
