@@ -7,7 +7,7 @@ from homeassistant.components.light import ColorMode, LightEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import get_account
-from .const import DEVICE_SUBTYPE_LD6C, DEVICE_SUBTYPE_YUBA
+from .const import DEVICE_SUBTYPE_LD6C, DEVICE_SUBTYPE_YUBA, DEVICE_SUBTYPE_YUBA_JDBQVL2
 
 BREATH_LIGHT_FIELD = "breathLight"
 YUBA_LIGHT_FIELD = "lightSet"
@@ -42,7 +42,7 @@ def _supports_breath_light(coordinator) -> bool:
 
 def _supports_yuba_light(coordinator) -> bool:
     return (
-        coordinator.device_subtype == DEVICE_SUBTYPE_YUBA
+        coordinator.device_subtype in (DEVICE_SUBTYPE_YUBA, DEVICE_SUBTYPE_YUBA_JDBQVL2)
         and coordinator.supports_control_field(YUBA_LIGHT_FIELD)
         and _yuba_light_value(coordinator) is not None
     )
