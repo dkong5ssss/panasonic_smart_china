@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.4
+
+- **风管机（`0900` / `AC_DUCTED_0900`，PR #32，Refs #23）**：
+  - 对照松下官方 `0900/AirconET` 控制页脚本（`constants.js`：`RUN_MODE.FAN = 0x06`、`RUN_MODE_STR[6] = "nanoe"`，`common_contents.js` 纳诺怡模式菜单项写 `runMode=6`）：在 `AC_DUCTED_HVAC_TO_WIRE` 中补充独立的「纳诺怡」模式 `runMode=6`（映射为 HA `fan_only`）。
+  - 修复官方 App 直接开启纳诺怡模式后，HA 空调实体因未知线协议值回退默认值而误显示「制冷」的问题；HA 的 HVAC 模式选项现在包含 `fan only`，选择后下发 `runStatus=1, runMode=6`（均为既有安全 RMW 键，未新增写端点）。
+  - 未改动任何 `unique_id` / `domain`，实体数量不变；HA 侧写入 `runMode=6` 的实际效果仍待实机确认。
+
 ## 2.1.3
 
 - **双筒洗烘一体机（`0600` / `40`，PR #26，感谢 `@hzjry123`）**：
