@@ -59,6 +59,10 @@ AC_DUCTED_HVAC_TO_WIRE = {
     "dry": 2,
     "cool": 3,
     "heat": 4,
+    # Official 0900/AirconET constants.js: RUN_MODE.FAN == 0x06,
+    # RUN_MODE_STR[6] == "nanoe" — the standalone nanoe (fan-only) mode that
+    # the official app shows as a separate menu entry.
+    "fan_only": 6,
 }
 
 AC_DUCTED_FAN_TO_WIRE = {

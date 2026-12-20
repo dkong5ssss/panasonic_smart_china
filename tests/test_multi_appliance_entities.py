@@ -142,6 +142,45 @@ class ClimatePlatformTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["params"]["setTemperature"], 48)
         self.assertEqual(entity.target_temperature, 24.0)
 
+    async def test_ducted_ac_0900_nanoe_mode_maps_to_fan_only(self):
+        # Official 0900/AirconET: app "nanoe" mode reports runMode=6
+        # (RUN_MODE.FAN, RUN_MODE_STR[6] == "nanoe").  The climate entity
+        # must expose it as FAN_ONLY instead of falling back to COOL.
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_AC_DUCTED_0900,
+            "AABBCCDDEEFF_0900_6789",
+            "AirconET",
+            name="主卧风管机",
+            data={
+                "runStatus": 1,
+                "runMode": 6,  # nanoe mode
+                "setTemperature": 52,
+                "windSet": 10,
+                "nanoe": 1,
+                "nanoeG": 1,
+            },
+        )
+        added = []
+        await climate.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            added.extend,
+        )
+        self.assertEqual(len(added), 1)
+        entity = added[0]
+        self.assertEqual(entity.hvac_mode, HVACMode.FAN_ONLY)
+        self.assertIn(HVACMode.FAN_ONLY, entity.hvac_modes)
+
+        # Selecting FAN_ONLY writes runStatus=1 + runMode=6 (safe RMW keys),
+        # matching the official app's nanoe-mode command.
+        coord.async_set_fields = AsyncMock()
+        await entity.async_set_hvac_mode(HVACMode.FAN_ONLY)
+        coord.async_set_fields.assert_awaited_once_with({"runStatus": 1, "runMode": 6})
+
+        # Unknown wire values must still fall back to the default mode.
+        coord.data["runMode"] = 99
+        self.assertEqual(entity.hvac_mode, HVACMode.COOL)
+
     async def test_split_ac_0900_inverted_power_and_ascii_codes(self):
         coord = make_coordinator(
             const.DEVICE_SUBTYPE_AC_SPLIT_0900,

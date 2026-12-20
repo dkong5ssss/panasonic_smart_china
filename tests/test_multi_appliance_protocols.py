@@ -142,6 +142,16 @@ class MultiApplianceProtocolTests(unittest.TestCase):
         self.assertEqual(spec.power_on_value, 48)
         self.assertEqual(spec.power_off_value, 49)
 
+    def test_ducted_ac_0900_maps_nanoe_mode_as_fan_only(self):
+        # Official 0900/AirconET constants.js: RUN_MODE.FAN == 0x06 and
+        # RUN_MODE_STR[6] == "nanoe" — the standalone nanoe menu entry the
+        # official app exposes; devices report runMode=6 while in it.
+        proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_AC_DUCTED_0900]
+        spec = proto["climate_spec"]
+        self.assertEqual(spec.hvac_to_wire["fan_only"], 6)
+        self.assertEqual(spec.wire_to_hvac[6], "fan_only")
+        self.assertNotEqual(spec.hvac_to_wire["fan_only"], spec.hvac_to_wire["cool"])
+
     def test_erv_speed_step_constants_remain_isolated(self):
         self.assertEqual(
             const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_CABINET]["air_volume_steps"],
