@@ -117,6 +117,7 @@ class DeclarativeSwitchSpec:
     on_value: int = 1
     off_value: int = 0
     capability_key: str | None = None
+    capability_exempt_suffixes: frozenset[str] = frozenset()
     require_present: bool = True
     require_remote_key: str | None = None
     device_class: str | None = None

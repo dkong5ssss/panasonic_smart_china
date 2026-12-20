@@ -12,10 +12,19 @@ _DEVICE_CLASS_MAP = {
 }
 
 
+def _device_id_suffix(device_id: str | None) -> str | None:
+    if not device_id:
+        return None
+    parts = str(device_id).split("_")
+    return parts[2] if len(parts) >= 3 else None
+
+
 def _should_add_switch(coordinator, spec) -> bool:
     if not coordinator.supports_control_field(spec.key):
         return False
-    if spec.capability_key:
+    exempt_suffixes = getattr(spec, "capability_exempt_suffixes", frozenset())
+    suffix = _device_id_suffix(getattr(coordinator, "device_id", None))
+    if spec.capability_key and not (exempt_suffixes and suffix in exempt_suffixes):
         raw_cap = coordinator.field_value(spec.capability_key)
         try:
             if raw_cap is None or int(raw_cap) == 0:
