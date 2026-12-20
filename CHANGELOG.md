@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.2
+
+- **风管机（`0900` / `AC_DUCTED_0900`，PR #24，Refs #23）**：
+  - 对照松下官方 `0900/AirconET` 控制页脚本（`js/common/constants.js`、`js/common/common_contents.js`、`js/modeSetting.js`）：`DEV_TYPE_02`（`devType=1`：`4749–4755`、`6788–6792`）与 `DEV_TYPE_04`（`devType=3`：`6795`）无选配 `W-nanoeX` 模块开关，即使 `nanoeModule === 0` 也始终开放纳诺怡控制。
+  - `DeclarativeSwitchSpec` 新增可选的 `capability_exempt_suffixes` 字段，为 `AC_DUCTED_SWITCHES` 的纳诺怡开关配置官方内置机型后缀集合 `AC_DUCTED_BUILTIN_NANOE_SUFFIXES`，并在 `switch.py` 中对匹配后缀跳过 `capability_key` 校验（修复 `CU-E12B09` `_0900_6789`、`CU-E27B09` `_0900_6792` 等机型在 `nanoeModule` 为 `0` 或缺失时纳诺怡实体不可用的问题）。
+  - `DEV_TYPE_01` / `DEV_TYPE_03`（如 `6845`）继续保留 `nanoeModule` 能力校验，避免给未选配模块的机型误建开关。
+
 ## 2.1.1
 
 - **洗衣机 / 烘干机（`0600` / `0610`，PR #20，Refs #19）**：
