@@ -133,6 +133,27 @@ AC_DUCTED_SENSORS = (
     ),
 )
 
+# Official 0900/AirconET constants.js + common_contents.js rule:
+# DEV_TYPE_02 (devType=1: 4749-4755, 6788-6792) and DEV_TYPE_04 (devType=3: 6795)
+# always expose nanoe even when nanoeModule == 0 (no optional W-nanoeX toggle).
+AC_DUCTED_BUILTIN_NANOE_SUFFIXES = frozenset(
+    {
+        "4749",
+        "4750",
+        "4751",
+        "4752",
+        "4753",
+        "4754",
+        "4755",
+        "6788",
+        "6789",
+        "6790",
+        "6791",
+        "6792",
+        "6795",
+    }
+)
+
 AC_DUCTED_SWITCHES = (
     DeclarativeSwitchSpec(
         key="nanoe",
@@ -140,6 +161,7 @@ AC_DUCTED_SWITCHES = (
         unique_suffix="nanoe",
         icon="mdi:atom",
         capability_key="nanoeModule",
+        capability_exempt_suffixes=AC_DUCTED_BUILTIN_NANOE_SUFFIXES,
     ),
     DeclarativeSwitchSpec(
         key="ecoMode",

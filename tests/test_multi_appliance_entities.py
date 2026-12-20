@@ -599,6 +599,67 @@ class PurifierAndCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(lights[0].unique_id.endswith("_light"))
         self.assertFalse(lights[0].is_on)
 
+    async def test_ducted_ac_nanoe_capability_exempt_for_airconet_devtype_1_and_3(self):
+        # Official 0900/AirconET common_contents.js: DEV_TYPE_02 (e.g. 6789/6792)
+        # and DEV_TYPE_04 (6795) always expose nanoe even when nanoeModule is 0 or absent.
+        for device_id, data in (
+            ("AABBCCDDEEFF_0900_6792", {"runStatus": 0, "nanoe": 0, "nanoeModule": 0}),
+            ("AABBCCDDEEFF_0900_6789", {"runStatus": 0, "nanoe": 0}),
+            ("AABBCCDDEEFF_0900_6795", {"runStatus": 0, "nanoe": 1, "nanoeModule": 0}),
+        ):
+            coord = make_coordinator(
+                const.DEVICE_SUBTYPE_AC_DUCTED_0900,
+                device_id,
+                "AirconET",
+                name="风管机",
+                data=data,
+            )
+            sws = []
+            await switch.async_setup_entry(
+                SimpleNamespace(coordinators={coord.device_id: coord}),
+                FakeEntry(),
+                sws.extend,
+            )
+            uids = {s.unique_id for s in sws}
+            self.assertIn(f"panasonic_{device_id}_nanoe", uids)
+
+        # DEV_TYPE_03 (e.g. 6845) still requires nanoeModule != 0.
+        coord_off = make_coordinator(
+            const.DEVICE_SUBTYPE_AC_DUCTED_0900,
+            "AABBCCDDEEFF_0900_6845",
+            "AirconET",
+            name="次卧风管机",
+            data={"runStatus": 0, "nanoe": 0, "nanoeModule": 0},
+        )
+        sws_off = []
+        await switch.async_setup_entry(
+            SimpleNamespace(coordinators={coord_off.device_id: coord_off}),
+            FakeEntry(),
+            sws_off.extend,
+        )
+        self.assertNotIn(
+            "panasonic_AABBCCDDEEFF_0900_6845_nanoe",
+            {s.unique_id for s in sws_off},
+        )
+
+        coord_on = make_coordinator(
+            const.DEVICE_SUBTYPE_AC_DUCTED_0900,
+            "AABBCCDDEEFF_0900_6845",
+            "AirconET",
+            name="次卧风管机",
+            data={"runStatus": 1, "nanoe": 1, "nanoeModule": 1},
+        )
+        sws_on = []
+        await switch.async_setup_entry(
+            SimpleNamespace(coordinators={coord_on.device_id: coord_on}),
+            FakeEntry(),
+            sws_on.extend,
+        )
+        self.assertIn(
+            "panasonic_AABBCCDDEEFF_0900_6845_nanoe",
+            {s.unique_id for s in sws_on},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
