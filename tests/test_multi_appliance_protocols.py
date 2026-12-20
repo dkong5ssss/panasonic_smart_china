@@ -175,6 +175,7 @@ class MultiApplianceProtocolTests(unittest.TestCase):
     def test_yuba_jdbqvl2_uses_status_all_and_warm_temp_casing(self):
         proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_YUBA_JDBQVL2]
         self.assertTrue(proto["uses_status_all"])
+        self.assertTrue(proto["status_all_only"])
         self.assertTrue(proto["pin_by_dev_sub_type"])
         self.assertIn("warmTempSet", proto["signature_keys"])
         self.assertIn("warmTempset", proto["signature_keys"])

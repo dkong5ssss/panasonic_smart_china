@@ -368,6 +368,41 @@ class YubaProbeTests(unittest.IsolatedAsyncioTestCase):
                     probed_urls,
                 )
 
+    async def test_jdbqvl2_status_all_only_skips_endpoint_and_maps_all_fields(self):
+        # Issue #27: YUBA_JDBQVL2 sets get_url to UsrGetBindDevInfo; calling it
+        # with a single-device payload returns error 4099 and drops all fields.
+        coordinator = make_coordinator(
+            const.DEVICE_SUBTYPE_YUBA_JDBQVL2, "JDBQVL2"
+        )
+        coordinator._request_status_endpoint = AsyncMock(
+            side_effect=AssertionError("must not call _request_status_endpoint")
+        )
+        raw_status_all = {
+            **{k: int(v) for k, v in YUBA_STATUS_ALL.items()},
+            "warmTempSet": 2,
+            "extraVendorFlag": 7,
+        }
+        raw_status_all.pop("warmTempset", None)
+        coordinator._request_status_all = AsyncMock(return_value=raw_status_all)
+
+        data = await coordinator._fetch_status()
+        coordinator._request_status_endpoint.assert_not_called()
+        coordinator._request_status_all.assert_awaited_once()
+        self.assertEqual(data["runM"], 0x25)
+        self.assertNotIn("runningMode", data)
+        self.assertEqual(data["lightSet"], 1)
+        self.assertEqual(data["timeSet"], 30)
+        self.assertEqual(data["timeMinuteLeft"], 25)
+        self.assertEqual(data["warmTempSet"], 2)
+        self.assertEqual(data["extraVendorFlag"], 7)
+
+        entity = light.PanasonicYubaLight(coordinator)
+        self.assertTrue(entity.available)
+        self.assertTrue(entity.is_on)
+
+        coordinator._request_status_all = AsyncMock(return_value=None)
+        self.assertIsNone(await coordinator._fetch_status())
+
 
 class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
     async def _send(self, coordinator, action):
