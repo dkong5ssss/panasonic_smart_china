@@ -366,6 +366,7 @@ YUBA_PROTOCOLS = {
         "status_request_id": 2,
         "set_request_id": 0,
         "uses_status_all": True,
+        "status_all_only": True,
         "status_all_field_map": YUBA_STATUS_ALL_FIELD_MAP,
         "status_identity_top_level": True,
         "set_field_name_map": YUBA_SET_FIELD_NAME_MAP,

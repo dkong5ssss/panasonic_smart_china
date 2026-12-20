@@ -181,6 +181,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         self._status_ui_version = protocol.get("status_ui_version")
         self._set_request_id = protocol.get("set_request_id", 0)
         self._uses_status_all = protocol.get("uses_status_all", False)
+        self._status_all_only = protocol.get("status_all_only", False)
         self._status_all_field_map = protocol.get("status_all_field_map", {})
         self._status_identity_top_level = protocol.get(
             "status_identity_top_level", False
@@ -1003,6 +1004,25 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             return 0
 
     async def _request_status(self, protocol: dict):
+        if protocol.get("status_all_only"):
+            status_all = await self._request_status_all()
+            self._last_status_all_raw = status_all or {}
+            if not status_all:
+                return None
+            field_map = protocol.get("status_all_field_map", {})
+            mapped = {
+                internal: status_all[external]
+                for external, internal in field_map.items()
+                if external in status_all
+            }
+            results = {
+                key: value
+                for key, value in status_all.items()
+                if key not in field_map
+            }
+            results.update(mapped)
+            return {"results": results}
+
         if protocol.get("uses_status_all"):
             json_data = await self._request_status_endpoint(protocol)
             if json_data is None:

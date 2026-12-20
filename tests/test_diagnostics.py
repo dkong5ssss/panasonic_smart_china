@@ -145,6 +145,9 @@ class _FakeCoordinator:
             raise AssertionError("must not call status endpoint when get_url is None")
         return {"results": {"lightSet": 0, "runM": 37}}
 
+    async def _request_status_all(self) -> dict | None:
+        return None
+
 
 def _run(coro):
     return asyncio.run(coro)
@@ -441,6 +444,43 @@ class DiagnosticsHandlerTests(unittest.TestCase):
         self.assertIn("0820/RB20VL1", candidates)
         self.assertEqual(module._web_control_page_candidates("0820", None), [])
         self.assertEqual(module._web_control_page_candidates(None, "RB20VL1"), [])
+
+    def test_probe_coordinator_uses_status_all_only_without_endpoint_call(self) -> None:
+        module = self.diagnostics
+        coordinator = _FakeCoordinator(
+            "AABBCCDDEEFF_0820_Aircle-05-15",
+            protocol={
+                "get_url": "https://app.psmartcloud.com/App/UsrGetBindDevInfo",
+                "status_all_only": True,
+            },
+            subtype="YUBA_JDBQVL2",
+            sub_type_id="JDBQVL2",
+        )
+        with mock.patch.object(
+            coordinator,
+            "_request_status_endpoint",
+            side_effect=AssertionError("must not call _request_status_endpoint"),
+        ) as endpoint_mock, mock.patch.object(
+            coordinator,
+            "_request_status_all",
+            new=mock.AsyncMock(
+                return_value={"runningMode": 0, "lightSet": 1, "warmTempSet": 255}
+            ),
+        ) as all_mock:
+            probe = _run(module._probe_coordinator(coordinator))
+            self.assertEqual(probe, {"status": "ok", "field_count": 3})
+            all_mock.assert_awaited_once()
+            endpoint_mock.assert_not_called()
+
+        with mock.patch.object(
+            coordinator,
+            "_request_status_all",
+            new=mock.AsyncMock(return_value=None),
+        ):
+            empty_probe = _run(module._probe_coordinator(coordinator))
+            self.assertEqual(
+                empty_probe, {"status": "empty_or_error", "field_count": 0}
+            )
 
 
 if __name__ == "__main__":

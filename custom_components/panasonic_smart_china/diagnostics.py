@@ -307,6 +307,22 @@ async def _probe_coordinator(
             detail = str(exc) if isinstance(exc, DoubleStatusError) else type(exc).__name__
             return {"status": "error", "field_count": 0, "error": detail}
         return {"status": "ok", "field_count": len(fields), "drum_count": 2}
+    if protocol.get("status_all_only"):
+        try:
+            status_all = await coordinator._request_status_all()
+        except Exception as err:  # noqa: BLE001
+            return {
+                "status": "error",
+                "error": _redact_string(str(err)[:200], secrets),
+            }
+        return {
+            "status": (
+                "ok"
+                if isinstance(status_all, dict) and status_all
+                else "empty_or_error"
+            ),
+            "field_count": len(status_all) if isinstance(status_all, dict) else 0,
+        }
     try:
         json_data = await coordinator._request_status_endpoint(protocol)
         results = json_data.get("results") if isinstance(json_data, dict) else None
