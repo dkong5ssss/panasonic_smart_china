@@ -171,6 +171,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         self._run_mode_to_option = protocol.get("run_mode_to_option", {})
         self._option_to_run_mode = protocol.get("option_to_run_mode", {})
         self._run_mode_linked_changes = protocol.get("run_mode_linked_changes", {})
+        self._run_mode_time_fields = protocol.get("run_mode_time_fields", {})
         self._sleep_run_mode = protocol.get("sleep_run_mode")
         self._sleep_exit_default_run_mode = protocol.get("sleep_exit_default_run_mode")
         self._power_via_run_mode = protocol.get("power_via_run_mode", False)
@@ -665,6 +666,14 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         """Return the run-mode change plus any protocol-linked field changes."""
         changes = {"runM": run_mode}
         changes.update(self._run_mode_linked_changes.get(run_mode, {}))
+        time_field = self._run_mode_time_fields.get(run_mode)
+        if time_field:
+            try:
+                time_value = int(self._last_params.get(time_field))
+            except (TypeError, ValueError):
+                time_value = None
+            if time_value is not None and time_value != 255:
+                changes.setdefault("timeSet", time_value)
         if (
             self._in_sleep_mode()
             and run_mode != self._sleep_run_mode

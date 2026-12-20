@@ -533,6 +533,66 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(posted_direct, [])
 
+    async def test_rb20vd1_migrates_from_54ba1c_and_pins_subtypes_cleanly(self):
+        # Issue #28: RB20VD1 stored as YUBA_54BA1C must auto-migrate to YUBA.
+        coordinator = make_coordinator(
+            const.DEVICE_SUBTYPE_YUBA_54BA1C,
+            "RB20VD1",
+            device_id="AABBCCDDEEFF_0820_Aircle-05-03",
+        )
+        self.assertEqual(coordinator._pinned_subtype(), const.DEVICE_SUBTYPE_YUBA)
+        coordinator._request_status_endpoint = AsyncMock(
+            return_value={"results": {"runningMode": 0, "lightSet": 0, "timeSet": 12}}
+        )
+        await coordinator._fetch_status()
+        self.assertEqual(coordinator.device_subtype, const.DEVICE_SUBTYPE_YUBA)
+        coordinator._persist_detected_subtype.assert_called_once_with(
+            const.DEVICE_SUBTYPE_YUBA
+        )
+        # Sibling 0820 protocols remain pinned to their own subtypes.
+        self.assertEqual(
+            make_coordinator(const.DEVICE_SUBTYPE_YUBA, "54BA1C")._pinned_subtype(),
+            const.DEVICE_SUBTYPE_YUBA_54BA1C,
+        )
+        self.assertEqual(
+            make_coordinator(const.DEVICE_SUBTYPE_YUBA, "JDBQVL2")._pinned_subtype(),
+            const.DEVICE_SUBTYPE_YUBA_JDBQVL2,
+        )
+
+    async def test_run_mode_commands_echo_remembered_time_set(self):
+        # Official 0820/RB20VL1 index.js setModeCallBack + Issue #28 RB20VD1 values.
+        cases = (
+            (const.RUN_MODE_STANDBY, 0x00, 255),
+            (const.RUN_MODE_HEAT, 0x25, 12),
+            (const.RUN_MODE_EXAIR, 0x26, 3),
+            (const.RUN_MODE_COOL_DRY, 0x28, 16),
+            (const.RUN_MODE_HEAT_DRY, 0x2A, 255),
+        )
+        for option, wire_mode, expected_time_set in cases:
+            with self.subTest(option=option):
+                coordinator = make_coordinator(
+                    const.DEVICE_SUBTYPE_YUBA,
+                    "RB20VD1",
+                    device_id="AABBCCDDEEFF_0820_Aircle-05-03",
+                )
+                coordinator._last_params = {
+                    **coordinator._default_params,
+                    "runM": 0x00,
+                    "remWarmTimeSet": 12,
+                    "remAirHighTimeSet": 3,
+                    "remCoolHighTimeSet": 16,
+                    "remHotHighTimeSet": 255,
+                }
+                posted = await self._send(
+                    coordinator,
+                    lambda opt=option, coord=coordinator: coord.async_set_run_mode(opt),
+                )
+                self.assertEqual(len(posted), 1)
+                params = posted[0][1]["params"]
+                self.assertEqual(params["runningMode"], wire_mode)
+                self.assertEqual(params["timeSet"], expected_time_set)
+                self.assertNotIn("gasCheckSet", params)
+
     async def test_power_helpers_use_running_mode(self):
         coordinator = make_coordinator(const.DEVICE_SUBTYPE_YUBA, "Aircle-05-15")
         coordinator._last_params = {**coordinator._default_params, "runM": 0x00}
