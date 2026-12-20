@@ -57,6 +57,15 @@ YUBA_OPTION_TO_RUN_MODE = {
     RUN_MODE_HEAT_DRY: 0x2A,
 }
 
+# Official 0820/RB20VL1 index.js setModeCallBack: when switching mode the
+# page echoes the device's remembered per-mode timeSet field back verbatim.
+YUBA_RUN_MODE_TIME_FIELDS = {
+    0x25: "remWarmTimeSet",
+    0x26: "remAirHighTimeSet",
+    0x28: "remCoolHighTimeSet",
+    0x2A: "remHotHighTimeSet",
+}
+
 # Official 0820/54BA1C api_utility.js + Sugsss/Aha-chen verified mode table.
 YUBA_54BA1C_RUN_MODE_TO_OPTION = {
     0x00: RUN_MODE_STANDBY,
@@ -315,7 +324,15 @@ YUBA_PROTOCOLS = {
         "raw_signature_keys": YUBA_SIGNATURE_KEYS,
         "min_signature_score": 2,
         "probe_priority": 1,
-        "dev_sub_type_prefixes": ("AIRCLE", "RB20VL1", "FV-RB20VL1"),
+        "pin_by_dev_sub_type": True,
+        "dev_sub_type_prefixes": (
+            "AIRCLE",
+            "RB20VL1",
+            "FV-RB20VL1",
+            "RB20VD1",
+            "FV-RB20VD1",
+        ),
+        "run_mode_time_fields": YUBA_RUN_MODE_TIME_FIELDS,
         "extra_selects": YUBA_EXTRA_SELECTS,
         "lights": YUBA_LIGHTS,
         "status_request_id": 2,

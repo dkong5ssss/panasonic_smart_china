@@ -62,6 +62,8 @@ class MultiApplianceProtocolTests(unittest.TestCase):
                 const.DEVICE_SUBTYPE_YUBA,
             ),
             ("AABBCCDDEEFF_0820_RB20VL1", {"devSubTypeId": "FV-RB20VL1"}, const.DEVICE_SUBTYPE_YUBA),
+            ("AABBCCDDEEFF_0820_Aircle-05-03", {"devSubTypeId": "RB20VD1"}, const.DEVICE_SUBTYPE_YUBA),
+            ("AABBCCDDEEFF_0820_RB20VD1", {"devSubTypeId": "FV-RB20VD1"}, const.DEVICE_SUBTYPE_YUBA),
             ("AABBCCDDEEFF_0820_54BA1C", {"devSubTypeId": "54BA1C"}, const.DEVICE_SUBTYPE_YUBA_54BA1C),
             ("AABBCCDDEEFF_0820_Aircle-05-15", {"devSubTypeId": "JDBQVL2"}, const.DEVICE_SUBTYPE_YUBA_JDBQVL2),
             ("AABBCCDDEEFF_0820_JDBQVL2", {"devSubTypeId": "FV-JDBQVL2"}, const.DEVICE_SUBTYPE_YUBA_JDBQVL2),
