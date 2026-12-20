@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.3
+
+- **双筒洗烘一体机（`0600` / `40`，PR #26，感谢 `@hzjry123`）**：
+  - 新增 `protocols/double_laundry.py`，支持松下 `NA-G3D57` 等 `0600/40` 双筒洗烘机的上/下筒只读状态读取（精确匹配品类 `0600` 且 `devSubTypeId == "40"`，内存升级不改写原配置条目）。
+  - 依次读取 `WDevGetStatusDouble`（故障码）与 `WDevGetStatusInfoDouble`（`statusList[0]` 上筒 / `[1]` 下筒），轮询失败时清空缓存防止误报“已完成”；诊断页实时探测不触发重新登录。
+- **风暖浴霸 `FV-JDBQVL2` / `FV-JDBQVL2-W`（`0820` / `JDBQVL2`，PR #29，Refs #27）**：
+  - 修复 `v2.1.1` 引入的轮询缺陷：为 `YUBA_JDBQVL2` 新增 `status_all_only: True`，在 `coordinator.py` 中跳过对设备列表接口 `UsrGetBindDevInfo` 的错误单设备请求（避免报 `4099 缺少必须的属性` 丢弃全部状态），改为直接读取 `status_all` 全量归一化字段并按 `status_all_field_map` 映射 `runningMode` → `runM`；同步修复 `diagnostics.py` 实时探测逻辑。
+  - `YUBA_JDBQVL2` 仍保持 `experimental`，待补充账号级诊断包中的完整 48 个字段与实机写入测试后再适配扩展控制项。
+- **风暖浴霸 `FV-RB20VD1`（`0820` / `RB20VD1`，PR #30，Refs #28）**：
+  - 在 `NON_ERV_PREFIX_MAP` 与 `YUBA` 的 `dev_sub_type_prefixes` 中登记 `RB20VD1` / `FV-RB20VD1`，并为 `YUBA` 开启 `pin_by_dev_sub_type`，使存量被兜底归类为 `YUBA_54BA1C` 的设备升级后自动迁移回 `YUBA`。
+  - 对照官方 `0820/RB20VL1` 控制页脚本（`js/index.js`），新增 `YUBA_RUN_MODE_TIME_FIELDS`，在 `coordinator.py` 切换运行模式时自动回填当前记忆定时字段（`remWarmTimeSet` / `remAirHighTimeSet` / `remCoolHighTimeSet` / `remHotHighTimeSet`，非 `255` 时）。（`YUBA_TIME_SET_OPTIONS` 编码暂保持不变，待实机确认定时档位。）
+
 ## 2.1.2
 
 - **风管机（`0900` / `AC_DUCTED_0900`，PR #24，Refs #23）**：
