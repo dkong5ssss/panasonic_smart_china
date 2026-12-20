@@ -83,6 +83,7 @@
 
 | 机型 / 系列 | 品类代号 | 接口与主要实体 | 状态 |
 | --- | --- | --- | --- |
+| NA-G3D57 双筒洗烘（`devSubTypeId` 为 `40`） | `0600` | `WDevGetStatusDouble` / `WDevGetStatusInfoDouble`。同一设备下分别显示上筒和下筒的阶段、程序、剩余分钟及运行状态。仅读取，不提供控制。 | ✅ 实机验证读取 |
 | XQG100-L188 等洗衣机 | `0600` | `WDevGetStatusInfoBD158` / `WDevSetStatusInfoCommon`：运行阶段/程序/剩余时间/水温/洗衣液与柔软剂余量/故障码 `sensor`、运行/机门/童锁/远程控制/耗材不足 `binary_sensor`、电源与童锁 `switch`、启动/暂停 `button`、洗涤程序 `select`（控制需先按机身「远程控制」键开启） | ✅ 社区实机验证 |
 | FDC-L1026D 等烘护干衣机 | `0610` | `WDevGetStatusInfoBD158` / `WDevSetStatusInfoCommon`：运行阶段/程序/剩余时间/烘干风格/模式/温度 `sensor`、运行/机门/童锁/水箱满 `binary_sensor`、电源与童锁 `switch`、启动/暂停 `button`、烘干程序与风格 `select` | ✅ 社区实机验证 |
 | 自动投放旋钮配件 | `0630` | `WDevGetKnobStatus` / `WDevSetKnobStatus`：电量/充电/吸附/在线 `sensor`、「找一找」`switch` 与蜂鸣寻物 `button` | ✅ 社区实机验证 |
@@ -153,6 +154,7 @@ custom_components/panasonic_smart_china/
     ac.py             # 0900 风管机与 AirconCommon 分体空调
     fridge.py         # 0100 冰箱
     laundry.py        # 0600 洗衣机 / 0610 烘护机 / 0630 投放旋钮
+    double_laundry.py # 0600/40 双筒洗烘只读状态
   fan.py / climate.py / humidifier.py / light.py / select.py /
   switch.py / number.py / sensor.py / binary_sensor.py / button.py
 tools/                # 只读脱敏诊断与官方 Web 页探测工具

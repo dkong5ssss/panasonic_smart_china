@@ -42,6 +42,7 @@ from .const import (
     protocols_for_category,
 )
 from .protocols.base import VERIFICATION_LIVE, VERIFICATION_PROTOCOL, VERIFICATION_EXPERIMENTAL
+from .protocols import double_laundry
 from .tls import psmartcloud_fingerprint
 
 _LOGGER = logging.getLogger(__name__)
@@ -120,6 +121,14 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         self, device_subtype: str, protocol: dict | None = None
     ) -> None:
         """Load endpoint, payload, and capability rules for ``device_subtype``."""
+        # Upgrade existing WASHER_0600 entries in memory without rewriting them.
+        if double_laundry.matches(self.device_category, self._dev_sub_type_id):
+            device_subtype = double_laundry.DOUBLE_WASHER
+            protocol = double_laundry.PROTOCOL
+        elif device_subtype == double_laundry.DOUBLE_WASHER:
+            # Do not route stale metadata to a different appliance.
+            device_subtype = DEVICE_SUBTYPE_UNSUPPORTED
+            protocol = _UNSUPPORTED_PROTOCOL
         if protocol is None:
             if device_subtype == DEVICE_SUBTYPE_UNSUPPORTED:
                 protocol = _UNSUPPORTED_PROTOCOL
@@ -704,6 +713,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
 
     def _protocol_allowed_for_device(self, protocol: dict) -> bool:
         """Gate protocols by category bucket and devSubTypeId prefix."""
+        if protocol is double_laundry.PROTOCOL:
+            return double_laundry.matches(self.device_category, self._dev_sub_type_id)
         if not self._protocol_category_matches(protocol):
             return False
         prefixes = protocol.get("dev_sub_type_prefixes")
@@ -739,8 +750,34 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
 
     # --- Status polling & protocol convergence ------------------------------
 
+    async def _read_double_status(self, *, refresh_session: bool = False) -> dict:
+        """Read the two panel queries. A diagnostics download never reauthenticates."""
+        generation = self._account.generation
+        parts = []
+        for label, query in (("故障", double_laundry.FAULT_QUERY), ("状态", self._protocol)):
+            body = await self._request_status_endpoint(query)
+            if not isinstance(body, dict):
+                raise double_laundry.DoubleStatusError(f"双筒{label}响应格式异常")
+            code = self._response_error_code(body)
+            if code in AUTH_ERROR_CODES and refresh_session:
+                if await self._account.async_refresh_session(seen_generation=generation):
+                    return await self._read_double_status()
+            if code not in ("", "0") or body.get("error"):
+                # Do not surface raw cloud messages or session material.
+                detail = code if code.isdecimal() and len(code) <= 6 else "未知"
+                raise double_laundry.DoubleStatusError(f"双筒{label}查询错误码 {detail}")
+            result = body.get("results")
+            if not isinstance(result, dict):
+                raise double_laundry.DoubleStatusError(f"双筒{label}结果缺失")
+            parts.append(result)
+        return double_laundry.parse_status(*parts)
+
     async def _fetch_status(self, *, _retried: bool = False):
         """Fetch the current device status using category-aware probing."""
+        if self._device_subtype == double_laundry.DOUBLE_WASHER:
+            data = await self._read_double_status(refresh_session=not _retried)
+            self._last_params = self.data = data
+            return data
         if self._device_subtype == DEVICE_SUBTYPE_UNSUPPORTED:
             status_all = await self._request_status_all()
             merged = status_all or {}
@@ -1309,6 +1346,15 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         try:
             data = await self._fetch_status()
         except Exception as exc:
+            if self._device_subtype == double_laundry.DOUBLE_WASHER:
+                # Keep diagnostics visible, but clear both sensor and binary
+                # sensor caches so a failed read cannot look like a finished cycle.
+                self._last_status_error = (
+                    str(exc) if isinstance(exc, double_laundry.DoubleStatusError)
+                    else f"双筒读取失败 ({type(exc).__name__})"
+                )
+                self._last_params = self.data = {}
+                return {}
             self._last_status_error = str(exc)[:500]
             raise
         if data is None:

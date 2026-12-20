@@ -46,6 +46,7 @@ from .base import (
     HumidifierSpec,
     extract_device_category,
 )
+from . import double_laundry
 from .erv import *  # noqa: F401, F403
 from .erv import (
     DEVICE_SUBTYPE_AUTO,
@@ -144,6 +145,7 @@ SUPPORTED_PROTOCOLS: dict[str, dict[str, Any]] = {
     **AC_PROTOCOLS,
     **FRIDGE_PROTOCOLS,
     **LAUNDRY_PROTOCOLS,
+    double_laundry.DOUBLE_WASHER: double_laundry.PROTOCOL,
     **ERV_PROTOCOLS,
 }
 
@@ -282,6 +284,10 @@ def detect_device_subtype(device_id: str, info: dict[str, Any] | None) -> str:
 
     allowed_subtypes = set(protocols_for_category(category)) if category else None
     sub_type_id = str((info or {}).get("devSubTypeId") or "").strip().upper()
+
+    # Numeric laundry IDs are exact: 400 must not route to 40.
+    if double_laundry.matches(category, sub_type_id):
+        return double_laundry.DOUBLE_WASHER
 
     # Tier 1: Explicit non-ERV devSubTypeId prefix match inside the category.
     if category is not None and category not in ERV_CATEGORIES and sub_type_id:

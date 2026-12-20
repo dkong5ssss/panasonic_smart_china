@@ -29,6 +29,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .account import get_account
 from .account_data import account_unique_id
+from .protocols.double_laundry import DOUBLE_WASHER, DoubleStatusError
 from .const import (
     CONF_DEVICES,
     CONF_FAMILY_ID,
@@ -299,6 +300,13 @@ async def _probe_coordinator(
     protocol = getattr(coordinator, "_protocol", None) or {}
     if not protocol.get("get_url"):
         return {"status": "skipped_no_get_url", "field_count": 0}
+    if protocol.get("label") == DOUBLE_WASHER:
+        try:
+            fields = await coordinator._read_double_status()
+        except Exception as exc:
+            detail = str(exc) if isinstance(exc, DoubleStatusError) else type(exc).__name__
+            return {"status": "error", "field_count": 0, "error": detail}
+        return {"status": "ok", "field_count": len(fields), "drum_count": 2}
     try:
         json_data = await coordinator._request_status_endpoint(protocol)
         results = json_data.get("results") if isinstance(json_data, dict) else None
