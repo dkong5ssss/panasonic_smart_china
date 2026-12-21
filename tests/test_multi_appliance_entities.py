@@ -181,6 +181,49 @@ class ClimatePlatformTests(unittest.IsolatedAsyncioTestCase):
         coord.data["runMode"] = 99
         self.assertEqual(entity.hvac_mode, HVACMode.COOL)
 
+    async def test_ducted_ac_0900_filters_out_of_range_target_temperature(self):
+        # Official 0900/AirconET js/index.js hides dry-mode preset sentinels
+        # outside 32..60 (16..30°C), e.g. setTemperature=192 (0xC0 -> 96.0°C)
+        # reported in dry and fan_only modes (Refs #23).
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_AC_DUCTED_0900,
+            "AABBCCDDEEFF_0900_6845",
+            "AirconET",
+            name="次卧风管机",
+            data={
+                "runStatus": 1,
+                "runMode": 2,  # dry
+                "setTemperature": 192,
+                "inhaleTemperature": 19,  # 9.5°C
+                "windSet": 10,
+            },
+        )
+        added = []
+        await climate.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            added.extend,
+        )
+        entity = added[0]
+        self.assertEqual(entity.hvac_mode, HVACMode.DRY)
+        self.assertIsNone(entity.target_temperature)
+        self.assertEqual(entity.current_temperature, 9.5)
+
+        coord.data["runMode"] = 6  # fan_only with leftover sentinel 192
+        self.assertIsNone(entity.target_temperature)
+
+        # Out-of-range low and sentinel values must also return None.
+        for bad_raw in (0, 30, 62, 192, 255, 65535):
+            coord.data["setTemperature"] = bad_raw
+            self.assertIsNone(entity.target_temperature, f"Expected None for raw={bad_raw}")
+
+        # Valid boundaries (16.0°C and 30.0°C) remain exposed.
+        coord.data["runMode"] = 3
+        coord.data["setTemperature"] = 32
+        self.assertEqual(entity.target_temperature, 16.0)
+        coord.data["setTemperature"] = 60
+        self.assertEqual(entity.target_temperature, 30.0)
+
     async def test_split_ac_0900_inverted_power_and_ascii_codes(self):
         coord = make_coordinator(
             const.DEVICE_SUBTYPE_AC_SPLIT_0900,
