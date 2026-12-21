@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.8
+
+- **浴霸（`0820` / `YUBA_JDBQVL2`，PR #41，Refs #27）**：
+  - 修复 `FV-JDBQVL2` / `FV-JDBQVL2-W` 通过物理墙控面板开灯后，HA 灯光实体变为 `unavailable`（必须物理关灯才能恢复）的问题：仅针对 `YUBA_JDBQVL2`，在 `light.py` 中将 `lightSet == 0` 解析为关闭、`1..254` 解析为开启（兼容双色温/夜灯/面板开灯上报如 `2` 等非 `1` 状态值），保留 `255` 占位符及缺失/异常值返回 `unavailable`；`LD6C` 与其他 `YUBA` 机型仍保持严格的 `0`/`1` 判定，下发开/关灯仍发送 `1`/`0`。
+  - `YUBA_JDBQVL2` 模式切换与物理面板状态码映射未改动，仍保持 `experimental` 标记，待补充非待机运行中与面板开灯时的设备级诊断包实测值后再跟进。
+  - 未改动 `domain`、既有实体 `unique_id` 或 `protocols/` 模块。
+
 ## 2.1.7
 
 - **浴霸（`0820` / `YUBA` & `YUBA_JDBQVL2`，PR #39，Refs #27、#28）**：
