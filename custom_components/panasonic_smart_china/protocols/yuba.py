@@ -115,22 +115,109 @@ YUBA_TIME_CONTINUOUS = 0x23
 YUBA_LEFT_TIME_CONTINUOUS = 0x0D
 YUBA_TIME_CONTINUOUS_TEXT = "连续"
 
+# Official 0820/RB20VL1 index.js sendTime() & 0820/54BA1C index.js setTime()
+# (inverse verified in 0820/54BA1C common.js and live dumps #16 / #28):
+#   <= 60 min: wire = minutes // 5       (15->3, 30->6, 60->12)
+#   >  60 min: wire = minutes // 30 + 10 (180->16, 360->22)
+#   continuous: 0x23 (35)
 YUBA_TIME_SET_OPTIONS = {
-    15: "15分钟",
-    30: "30分钟",
-    60: "1小时",
-    180: "3小时",
-    360: "6小时",
+    3: "15分钟",
+    6: "30分钟",
+    12: "1小时",
+    16: "3小时",
+    22: "6小时",
     YUBA_TIME_CONTINUOUS: YUBA_TIME_CONTINUOUS_TEXT,
 }
 
 YUBA_MODE_ALLOWED_TIME_SETS = {
     0x00: (),
     0x20: (),
-    0x25: (15, 30, 60, 180),
-    0x26: (15, 30, 60, 180, 360, YUBA_TIME_CONTINUOUS),
-    0x28: (15, 30, 60, 180, 360, YUBA_TIME_CONTINUOUS),
-    0x2A: (15, 30, 60, 180, 360),
+    0x25: (3, 6, 12, 16),
+    0x26: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x28: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x2A: (3, 6, 12, 16, 22),
+}
+
+# JDBQVL2 shares the 0x1x (RT_* physical panel), 0x2x (APP_*), and
+# 0x3x (SRV_*) runningMode family from official 0820/54BA1C constants.js.
+# Map strong/weak and physical/server variants onto the 5 writable HA options
+# so SelectEntity.state stays valid instead of displaying unknown.
+YUBA_JDBQVL2_RUN_MODE_TO_OPTION = {
+    0x00: RUN_MODE_STANDBY,
+    0x20: RUN_MODE_STANDBY,
+    0x30: RUN_MODE_STANDBY,
+    0x15: RUN_MODE_HEAT,
+    0x25: RUN_MODE_HEAT,
+    0x35: RUN_MODE_HEAT,
+    0x16: RUN_MODE_EXAIR,
+    0x26: RUN_MODE_EXAIR,
+    0x36: RUN_MODE_EXAIR,
+    0x17: RUN_MODE_EXAIR,
+    0x27: RUN_MODE_EXAIR,
+    0x37: RUN_MODE_EXAIR,
+    0x18: RUN_MODE_COOL_DRY,
+    0x28: RUN_MODE_COOL_DRY,
+    0x38: RUN_MODE_COOL_DRY,
+    0x19: RUN_MODE_COOL_DRY,
+    0x29: RUN_MODE_COOL_DRY,
+    0x39: RUN_MODE_COOL_DRY,
+    0x1A: RUN_MODE_HEAT_DRY,
+    0x2A: RUN_MODE_HEAT_DRY,
+    0x3A: RUN_MODE_HEAT_DRY,
+    0x1B: RUN_MODE_HEAT_DRY,
+    0x2B: RUN_MODE_HEAT_DRY,
+    0x3B: RUN_MODE_HEAT_DRY,
+}
+
+YUBA_JDBQVL2_MODE_ALLOWED_TIME_SETS = {
+    0x00: (),
+    0x20: (),
+    0x30: (),
+    0x15: (3, 6, 12, 16),
+    0x25: (3, 6, 12, 16),
+    0x35: (3, 6, 12, 16),
+    0x16: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x26: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x36: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x17: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x27: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x37: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x18: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x28: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x38: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x19: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x29: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x39: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    0x1A: (3, 6, 12, 16, 22),
+    0x2A: (3, 6, 12, 16, 22),
+    0x3A: (3, 6, 12, 16, 22),
+    0x1B: (3, 6, 12, 16, 22),
+    0x2B: (3, 6, 12, 16, 22),
+    0x3B: (3, 6, 12, 16, 22),
+}
+
+# Field names verified from the 48-field JDBQVL2 status_all dump (issue #16)
+# and companion-field contract from official 0820/54BA1C menuPage.js &
+# 0820/RB20VL1 index.js.
+YUBA_JDBQVL2_RUN_MODE_REMEMBERED_FIELDS = {
+    0x25: {
+        "timeSet": "remWarmTimeSet",
+        "windDirectionSet": "remWarmWindDirec",
+        "windKindSet": "remWarmWindKind",
+    },
+    0x26: {
+        "timeSet": "remVentilationTimeSet",
+    },
+    0x28: {
+        "timeSet": "remCoolDryTimeSet",
+        "windDirectionSet": "remCoolDryWindDirec",
+        "windKindSet": "remCoolDryWindKind",
+    },
+    0x2A: {
+        "timeSet": "remHotDryTimeSet",
+        "windDirectionSet": "remHotDryWindDirec",
+        "windKindSet": "remHotDryWindKind",
+    },
 }
 
 YUBA_ALARM_STATUS_MAP = {
@@ -224,6 +311,14 @@ YUBA_SAFE_CONTROL_KEYS = [
     "lightSet",
 ]
 
+YUBA_JDBQVL2_SAFE_CONTROL_KEYS = [
+    "runningMode",
+    "timeSet",
+    "lightSet",
+    "windDirectionSet",
+    "windKindSet",
+]
+
 YUBA_54BA1C_SAFE_CONTROL_KEYS = [
     "runningMode",
     "warmTempset",
@@ -243,6 +338,20 @@ YUBA_EXTRA_SELECTS = (
         "options_by_field_value": {
             "field": "runM",
             "allowed_values": YUBA_MODE_ALLOWED_TIME_SETS,
+        },
+        "suffix": "timer",
+        "name_suffix": "定时",
+        "icon": "mdi:timer-outline",
+    },
+)
+
+YUBA_JDBQVL2_EXTRA_SELECTS = (
+    {
+        "field": "timeSet",
+        "options": YUBA_TIME_SET_OPTIONS,
+        "options_by_field_value": {
+            "field": "runM",
+            "allowed_values": YUBA_JDBQVL2_MODE_ALLOWED_TIME_SETS,
         },
         "suffix": "timer",
         "name_suffix": "定时",
@@ -362,13 +471,14 @@ YUBA_PROTOCOLS = {
         "control_params": YUBA_SET_DEFAULT_PARAMS,
         "merge_current_status_for_control": False,
         "single_field_commands": True,
-        "safe_control_keys": YUBA_SAFE_CONTROL_KEYS,
+        "safe_control_keys": YUBA_JDBQVL2_SAFE_CONTROL_KEYS,
         "control_bean_keys": YUBA_CONTROL_BEAN_KEYS,
         "preset_to_air_volume": {},
         "air_volume_to_preset": {},
         "air_volume_steps": [],
-        "run_mode_to_option": YUBA_RUN_MODE_TO_OPTION,
+        "run_mode_to_option": YUBA_JDBQVL2_RUN_MODE_TO_OPTION,
         "option_to_run_mode": YUBA_OPTION_TO_RUN_MODE,
+        "run_mode_remembered_fields": YUBA_JDBQVL2_RUN_MODE_REMEMBERED_FIELDS,
         "power_via_run_mode": True,
         "standby_run_mode": 0x00,
         "default_on_run_mode": 0x26,
@@ -378,7 +488,7 @@ YUBA_PROTOCOLS = {
         "probe_priority": 1,
         "dev_sub_type_prefixes": ("JDBQVL2", "FV-JDBQVL2"),
         "pin_by_dev_sub_type": True,
-        "extra_selects": YUBA_EXTRA_SELECTS,
+        "extra_selects": YUBA_JDBQVL2_EXTRA_SELECTS,
         "lights": YUBA_LIGHTS,
         "status_request_id": 2,
         "set_request_id": 0,

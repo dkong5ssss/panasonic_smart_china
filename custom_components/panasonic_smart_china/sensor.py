@@ -382,7 +382,7 @@ class PanasonicYubaRemainingTimeSensor(CoordinatorEntity, SensorEntity):
             return None
 
     def _is_continuous(self) -> bool:
-        if self._int_field("runM") in (0x00, 0x20):
+        if self._int_field("runM") in (0x00, 0x20, 0x30):
             return False
         time_set = self._int_field("timeSet")
         hour = self._int_field("timeHourLeft")
