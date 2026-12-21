@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.6
+
+- **空调（`0900` / `AC_SPLIT_0900` AirconCommon，PR #37，Refs #36）**：
+  - 对照松下官方 `0900/AirconCommon` 控制页脚本（`chunk-695cf560` / `chunk-3a97704b` / `chunk-213f6320` / `app.js`）：`tempType == 1` 时 `setTemperature` 按 `0.5°C` 编码（倍率 `2`，步进 `0.5`），`tempType == 0` 时按 `1°C` 整数编码（倍率 `1`，步进 `1`）。
+  - `ClimateSpec` 新增可选的 `temp_scale_field`、`temp_scale_by_value`、`temp_step_by_value`，并在 `climate.py` 中动态计算目标温度读写倍率与步进（缺失或未知 `tempType` 继续回退 `0.5°C` 兼容既有机型），修复 `CS-CA50K410N`（`AirconCommon-2024-01`，`tempType=0`）设定温度被误乘 2 / 目标温度 `30` 被误除 2 过滤的问题。
+  - 在 `climate.py` 的 `current_temperature` 与 `AC_SPLIT_SENSORS` 的 `inhaleTemperature` 中补充过滤 `128`（`0x80`；`AC_SPLIT_SENSORS` 同步过滤 `127`）占位值，修复回风温度 / 当前温度误显示为 `64.0℃` 的问题；实机效果待确认，未改动 `domain` 或 `unique_id`。
+
 ## 2.1.5
 
 - **空调 / 风管机（`0900`，PR #34，Refs #23）**：
