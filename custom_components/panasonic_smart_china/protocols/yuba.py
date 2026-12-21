@@ -37,6 +37,7 @@ RUN_MODE_HEAT_DRY_LOW = "热干燥（弱）"
 RUN_MODE_VENT_24H = "24小时换气"
 RUN_MODE_STERILIZE = "除菌"
 RUN_MODE_SMART_AUTO = "一键智能"
+RUN_MODE_NANOE = "纳诺怡"
 
 # Official 0820/RB20VL1 constants.js RUNNING_MODE & MODE tables.
 YUBA_RUN_MODE_TO_OPTION = {
@@ -138,85 +139,64 @@ YUBA_MODE_ALLOWED_TIME_SETS = {
     0x2A: (3, 6, 12, 16, 22),
 }
 
-# JDBQVL2 shares the 0x1x (RT_* physical panel), 0x2x (APP_*), and
-# 0x3x (SRV_*) runningMode family from official 0820/54BA1C constants.js.
-# Map strong/weak and physical/server variants onto the 5 writable HA options
-# so SelectEntity.state stays valid instead of displaying unknown.
+# Live-verified from 7 FV-JDBQVL2-W device-level diagnostic dumps (issue #27):
+#   0=待机, 3=换气, 4=凉干燥, 5=热干燥, 6=纳诺怡.
+# 取暖 / 全暖(宝宝模式) are omitted until a live dump confirms 1 vs 2
+# (national regulation disables remote heating in the official App).
+# Note: statusAll also reports windVoSet (0 for 换气, 1 for 凉干燥/热干燥/纳诺怡,
+# 255 for 待机), which is intentionally not added to the shared FV54BA1C SET
+# bean until live writes confirm whether runningMode=3/4/5/6 requires it.
 YUBA_JDBQVL2_RUN_MODE_TO_OPTION = {
-    0x00: RUN_MODE_STANDBY,
-    0x20: RUN_MODE_STANDBY,
-    0x30: RUN_MODE_STANDBY,
-    0x15: RUN_MODE_HEAT,
-    0x25: RUN_MODE_HEAT,
-    0x35: RUN_MODE_HEAT,
-    0x16: RUN_MODE_EXAIR,
-    0x26: RUN_MODE_EXAIR,
-    0x36: RUN_MODE_EXAIR,
-    0x17: RUN_MODE_EXAIR,
-    0x27: RUN_MODE_EXAIR,
-    0x37: RUN_MODE_EXAIR,
-    0x18: RUN_MODE_COOL_DRY,
-    0x28: RUN_MODE_COOL_DRY,
-    0x38: RUN_MODE_COOL_DRY,
-    0x19: RUN_MODE_COOL_DRY,
-    0x29: RUN_MODE_COOL_DRY,
-    0x39: RUN_MODE_COOL_DRY,
-    0x1A: RUN_MODE_HEAT_DRY,
-    0x2A: RUN_MODE_HEAT_DRY,
-    0x3A: RUN_MODE_HEAT_DRY,
-    0x1B: RUN_MODE_HEAT_DRY,
-    0x2B: RUN_MODE_HEAT_DRY,
-    0x3B: RUN_MODE_HEAT_DRY,
+    0: RUN_MODE_STANDBY,
+    3: RUN_MODE_EXAIR,
+    4: RUN_MODE_COOL_DRY,
+    5: RUN_MODE_HEAT_DRY,
+    6: RUN_MODE_NANOE,
+}
+
+YUBA_JDBQVL2_OPTION_TO_RUN_MODE = {
+    RUN_MODE_STANDBY: 0,
+    RUN_MODE_EXAIR: 3,
+    RUN_MODE_COOL_DRY: 4,
+    RUN_MODE_HEAT_DRY: 5,
+    RUN_MODE_NANOE: 6,
 }
 
 YUBA_JDBQVL2_MODE_ALLOWED_TIME_SETS = {
-    0x00: (),
-    0x20: (),
-    0x30: (),
-    0x15: (3, 6, 12, 16),
-    0x25: (3, 6, 12, 16),
-    0x35: (3, 6, 12, 16),
-    0x16: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x26: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x36: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x17: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x27: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x37: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x18: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x28: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x38: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x19: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x29: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x39: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
-    0x1A: (3, 6, 12, 16, 22),
-    0x2A: (3, 6, 12, 16, 22),
-    0x3A: (3, 6, 12, 16, 22),
-    0x1B: (3, 6, 12, 16, 22),
-    0x2B: (3, 6, 12, 16, 22),
-    0x3B: (3, 6, 12, 16, 22),
+    0: (),
+    3: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    4: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
+    5: (3, 6, 12, 16, 22),
+    6: (3, 6, 12, 16, 22, YUBA_TIME_CONTINUOUS),
 }
 
-# Field names verified from the 48-field JDBQVL2 status_all dump (issue #16)
+# Live-verified from 开黄灯/开白灯/开夜灯 diagnostic dumps (issue #27).
+YUBA_JDBQVL2_LIGHT_MODE_OPTIONS = {
+    0: "关闭",
+    1: "黄灯",
+    2: "白灯",
+    3: "夜灯",
+}
+
+# Field names verified from the 48-field JDBQVL2 status_all dumps (issues #16 / #27)
 # and companion-field contract from official 0820/54BA1C menuPage.js &
 # 0820/RB20VL1 index.js.
 YUBA_JDBQVL2_RUN_MODE_REMEMBERED_FIELDS = {
-    0x25: {
-        "timeSet": "remWarmTimeSet",
-        "windDirectionSet": "remWarmWindDirec",
-        "windKindSet": "remWarmWindKind",
-    },
-    0x26: {
+    3: {
         "timeSet": "remVentilationTimeSet",
     },
-    0x28: {
+    4: {
         "timeSet": "remCoolDryTimeSet",
         "windDirectionSet": "remCoolDryWindDirec",
         "windKindSet": "remCoolDryWindKind",
     },
-    0x2A: {
+    5: {
         "timeSet": "remHotDryTimeSet",
         "windDirectionSet": "remHotDryWindDirec",
         "windKindSet": "remHotDryWindKind",
+    },
+    6: {
+        "timeSet": "remNanoeTimeSet",
     },
 }
 
@@ -357,6 +337,13 @@ YUBA_JDBQVL2_EXTRA_SELECTS = (
         "name_suffix": "定时",
         "icon": "mdi:timer-outline",
     },
+    {
+        "field": "lightSet",
+        "options": YUBA_JDBQVL2_LIGHT_MODE_OPTIONS,
+        "suffix": "light_mode",
+        "name_suffix": "照明模式",
+        "icon": "mdi:lightbulb-outline",
+    },
 )
 
 YUBA_LIGHTS = (
@@ -477,11 +464,11 @@ YUBA_PROTOCOLS = {
         "air_volume_to_preset": {},
         "air_volume_steps": [],
         "run_mode_to_option": YUBA_JDBQVL2_RUN_MODE_TO_OPTION,
-        "option_to_run_mode": YUBA_OPTION_TO_RUN_MODE,
+        "option_to_run_mode": YUBA_JDBQVL2_OPTION_TO_RUN_MODE,
         "run_mode_remembered_fields": YUBA_JDBQVL2_RUN_MODE_REMEMBERED_FIELDS,
         "power_via_run_mode": True,
-        "standby_run_mode": 0x00,
-        "default_on_run_mode": 0x26,
+        "standby_run_mode": 0,
+        "default_on_run_mode": 3,
         "signature_keys": YUBA_SIGNATURE_KEYS,
         "raw_signature_keys": YUBA_SIGNATURE_KEYS,
         "min_signature_score": 2,
