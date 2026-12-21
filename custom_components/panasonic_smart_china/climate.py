@@ -108,7 +108,13 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
         val = self._int_field(self._spec.temp_field)
         if val is None or val in (255, 65535):
             return None
-        return round(val / self._spec.temp_scale, 1)
+        temp = round(val / self._spec.temp_scale, 1)
+        # Official 0900/AirconET js/index.js hides non-numeric dry-mode presets
+        # (e.g. setTemperature=192 -> 96.0°C, outside 32..60 / 16..30°C) and
+        # js/airconSetting.js only displays setTemperature * 0.5 <= 30.
+        if not (self._spec.min_temp <= temp <= self._spec.max_temp):
+            return None
+        return temp
 
     @property
     def hvac_mode(self) -> HVACMode:
