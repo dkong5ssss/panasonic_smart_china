@@ -268,6 +268,72 @@ class ClimatePlatformTests(unittest.IsolatedAsyncioTestCase):
         lamp_sw = next(s for s in sw_added if s.unique_id.endswith("_lamp"))
         self.assertTrue(lamp_sw.is_on)
 
+    async def test_split_ac_0900_temptype_zero_and_inhale_128_sentinel(self):
+        # CS-CA50K410N (AirconCommon-2024-01, Refs #36) reports tempType=0
+        # (1°C integer setTemperature), setTemperature=30, inhaleTemperature=128.
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_AC_SPLIT_0900,
+            "AABBCCDDEEFF_0900_CS-CA50K410N",
+            "AirconCommon-2024-01",
+            name="餐厅空调",
+            data={
+                "runStatus": 48,
+                "runMode": 67,
+                "setTemperature": 30,
+                "windSet": 65,
+                "inhaleTemperature": 128,
+                "tempType": 0,
+            },
+        )
+        added = []
+        await climate.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            added.extend,
+        )
+        entity = added[0]
+        self.assertEqual(entity.target_temperature_step, 1.0)
+        self.assertEqual(entity.target_temperature, 30.0)
+        self.assertIsNone(entity.current_temperature)
+
+        coord.async_set_fields = AsyncMock()
+        await entity.async_set_temperature(temperature=25.0)
+        coord.async_set_fields.assert_awaited_once_with(
+            {"buzzer": 1, "setTemperature": 25}
+        )
+
+        # Dry-mode preset codes (64..68) remain hidden outside [16, 30].
+        coord.data["setTemperature"] = 64
+        self.assertIsNone(entity.target_temperature)
+
+        # Sensor platform must also filter 128 (0x80) instead of reporting 64.0°C.
+        sensors = []
+        await sensor.async_setup_entry(
+            SimpleNamespace(coordinators={coord.device_id: coord}),
+            FakeEntry(),
+            sensors.extend,
+        )
+        self.assertFalse(
+            any(s.unique_id.endswith("_intake_temperature") for s in sensors)
+        )
+
+        # tempType=1 (and missing tempType) keep 0.5°C scaling and step.
+        coord.data["tempType"] = 1
+        coord.data["setTemperature"] = 51
+        coord.data["inhaleTemperature"] = 52
+        self.assertEqual(entity.target_temperature_step, 0.5)
+        self.assertEqual(entity.target_temperature, 25.5)
+        self.assertEqual(entity.current_temperature, 26.0)
+        coord.async_set_fields.reset_mock()
+        await entity.async_set_temperature(temperature=21.5)
+        coord.async_set_fields.assert_awaited_once_with(
+            {"buzzer": 1, "setTemperature": 43}
+        )
+
+        del coord.data["tempType"]
+        self.assertEqual(entity.target_temperature_step, 0.5)
+        self.assertEqual(entity.target_temperature, 25.5)
+
     async def test_erv_creates_no_climate_entity(self):
         coord = make_coordinator(
             const.DEVICE_SUBTYPE_MID_ERV,

@@ -218,6 +218,9 @@ AC_SPLIT_FAN_TO_WIRE = {
     "100%": 55,
 }
 
+# Official 0900/AirconCommon JS (Home/Timer/Graph chunks):
+# tempType == 1 encodes setTemperature in 0.5°C units (scale=2, step=0.5);
+# tempType == 0 encodes setTemperature in 1°C integer units (scale=1, step=1).
 AC_SPLIT_CLIMATE_SPEC = ClimateSpec(
     power_field="runStatus",
     power_on_value=48,
@@ -236,6 +239,9 @@ AC_SPLIT_CLIMATE_SPEC = ClimateSpec(
     wire_to_fan={wire: mode for mode, wire in AC_SPLIT_FAN_TO_WIRE.items()},
     default_hvac_mode="cool",
     command_extra={"buzzer": 1},
+    temp_scale_field="tempType",
+    temp_scale_by_value={0: 1.0, 1: 2.0},
+    temp_step_by_value={0: 1.0, 1: 0.5},
 )
 
 AC_SPLIT_EXTRA_SELECTS = (
@@ -303,7 +309,8 @@ AC_SPLIT_SENSORS = (
         unit="°C",
         state_class="measurement",
         scale=0.5,
-        invalid_values=frozenset({255, 65535}),
+        # 127 (0x7F) and 128 (0x80) are invalid sentinels; 128/2 would render as 64.0°C.
+        invalid_values=frozenset({127, 128, 255, 65535}),
     ),
     DeclarativeSensorSpec(
         key="alarmCode",

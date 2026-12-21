@@ -191,6 +191,9 @@ class ClimateSpec:
     mute_on_value: int = 1
     mute_fan_mode: str | None = None
     command_extra: dict[str, Any] | None = None
+    temp_scale_field: str | None = None
+    temp_scale_by_value: dict[int, float] | None = None
+    temp_step_by_value: dict[int, float] | None = None
 
 
 @dataclass(frozen=True)
