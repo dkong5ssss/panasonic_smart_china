@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.7
+
+- **浴霸（`0820` / `YUBA` & `YUBA_JDBQVL2`，PR #39，Refs #27、#28）**：
+  - 对照松下官方 `0820/RB20VL1`（`sendTime()`）与 `0820/54BA1C`（`setTime()` / `common.js`）控制页脚本及实机日志，修复 `YUBA_TIME_SET_OPTIONS` 与 `YUBA_MODE_ALLOWED_TIME_SETS` 的 `timeSet` 线协议编码（`<= 60 分钟` 按 `分钟 // 5`，如 `15→3`、`30→6`、`60→12`；`> 60 分钟` 按 `分钟 // 30 + 10`，如 `180→16`、`360→22`；连续为 `0x23`/`35`），修复定时选项无法正确显示和下发的问题。
+  - 为 `YUBA_JDBQVL2` 新增 `run_mode_remembered_fields`（基于 #16 实机 48 字段 `status_all` 转储：`remWarm*`、`remVentilationTimeSet`、`remCoolDry*`、`remHotDry*`），并在 `coordinator.py` 切换模式时自动回填各模式记忆的 `timeSet` / `windDirectionSet` / `windKindSet`（跳过缺失、`255` 及 `timeSet=0`），将 `windDirectionSet` / `windKindSet` 纳入 `YUBA_JDBQVL2_SAFE_CONTROL_KEYS`，避免带 `timeSet=255` 下发被设备忽略。
+  - 扩充 `YUBA_JDBQVL2_RUN_MODE_TO_OPTION` 与 `YUBA_JDBQVL2_MODE_ALLOWED_TIME_SETS`，覆盖物理面板 `0x15`–`0x1B`、弱档 `0x27`/`0x29`/`0x2B` 与服务端 `0x30`/`0x35`–`0x3B` 状态码；`sensor.py` 剩余时间传感器同步将 `0x30` 视为待机。
+  - `YUBA_JDBQVL2` 仍保持 `experimental` 标记待实机验证模式切换、定时下发与物理面板状态同步；未改动 `domain` 或既有实体 `unique_id`。
+
 ## 2.1.6
 
 - **空调（`0900` / `AC_SPLIT_0900` AirconCommon，PR #37，Refs #36）**：
