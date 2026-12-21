@@ -706,6 +706,44 @@ class YubaEntityTests(unittest.IsolatedAsyncioTestCase):
         coordinator.last_update_success = False
         self.assertFalse(entity.available)
 
+    async def test_jdbqvl2_light_accepts_nonzero_non_sentinel_states(self):
+        # Issue #27: physical panel light-on on FV-JDBQVL2 (and sibling 0820
+        # FV-TB30KL1 reporting lightSet=2) left HA light unavailable.
+        coordinator = FakeEntityCoordinator(
+            {"lightSet": 2}, subtype=const.DEVICE_SUBTYPE_YUBA_JDBQVL2
+        )
+        entities, cleanup = await self._setup(light, [coordinator])
+        self.assertEqual(len(entities), 1)
+        entity = entities[0]
+        self.assertIsInstance(entity, light.PanasonicYubaLight)
+        self.assertTrue(entity.available)
+        self.assertTrue(entity.is_on)
+
+        for raw, expected in (
+            (0, False),
+            ("0", False),
+            (1, True),
+            ("1", True),
+            (2, True),
+            ("2", True),
+            (3, True),
+            ("254", True),
+        ):
+            coordinator.data = {"lightSet": raw}
+            self.assertIs(entity.is_on, expected, msg=f"raw={raw!r}")
+            self.assertTrue(entity.available, msg=f"raw={raw!r}")
+
+        for raw in (None, "", True, False, -1, 255, "255", 256, 2.0, "invalid"):
+            coordinator.data = {"lightSet": raw}
+            self.assertIsNone(entity.is_on, msg=f"raw={raw!r}")
+            self.assertFalse(entity.available, msg=f"raw={raw!r}")
+
+        coordinator.data = {"lightSet": 2}
+        await entity.async_turn_off()
+        coordinator.async_set_field.assert_awaited_once_with("lightSet", 0)
+        for unsubscribe in cleanup:
+            unsubscribe()
+
     async def test_light_platform_keeps_ld6c_and_yuba_isolated(self):
         ld6c = FakeEntityCoordinator({"breathLight": 1}, subtype="LD6C", device_id="ld6c-1")
         yuba = FakeEntityCoordinator({"lightSet": 0}, subtype="YUBA", device_id="yuba-1")

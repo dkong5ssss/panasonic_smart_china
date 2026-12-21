@@ -29,6 +29,28 @@ def _light_value(coordinator) -> int | None:
 
 
 def _yuba_light_value(coordinator) -> int | None:
+    if coordinator.device_subtype == DEVICE_SUBTYPE_YUBA_JDBQVL2:
+        raw = coordinator.field_value(YUBA_LIGHT_FIELD)
+        # On FV-JDBQVL2 (and sibling 0820 models such as FV-TB30KL1), physical
+        # panel switches can report non-1 values (e.g. 2) while lighting is on
+        # (dual-color/night-light modes). Treat 0 as off, 1..254 as on, and
+        # keep 255 as the unsupported/keep sentinel.
+        if (
+            raw is None
+            or raw == ""
+            or isinstance(raw, bool)
+            or not isinstance(raw, (int, str))
+        ):
+            return None
+        try:
+            value = int(raw)
+        except ValueError:
+            return None
+        if value == 0:
+            return 0
+        if 1 <= value < 255:
+            return 1
+        return None
     return _binary_light_value(coordinator, YUBA_LIGHT_FIELD)
 
 
