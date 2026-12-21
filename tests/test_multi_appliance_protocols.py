@@ -221,43 +221,52 @@ class MultiApplianceProtocolTests(unittest.TestCase):
                 0x23: "连续",
             },
         )
-        # Remembered companion fields from 48-field JDBQVL2 status_all dump (#16 / #27).
+        # Remembered companion fields from 48-field JDBQVL2 status_all dumps (#16 / #27).
         self.assertEqual(
-            proto["run_mode_remembered_fields"][0x26],
+            proto["run_mode_remembered_fields"][3],
             {"timeSet": "remVentilationTimeSet"},
         )
         self.assertEqual(
-            proto["run_mode_remembered_fields"][0x28],
+            proto["run_mode_remembered_fields"][4],
             {
                 "timeSet": "remCoolDryTimeSet",
                 "windDirectionSet": "remCoolDryWindDirec",
                 "windKindSet": "remCoolDryWindKind",
             },
         )
+        self.assertEqual(
+            proto["run_mode_remembered_fields"][5],
+            {
+                "timeSet": "remHotDryTimeSet",
+                "windDirectionSet": "remHotDryWindDirec",
+                "windKindSet": "remHotDryWindKind",
+            },
+        )
+        self.assertEqual(
+            proto["run_mode_remembered_fields"][6],
+            {"timeSet": "remNanoeTimeSet"},
+        )
         for key in ("windDirectionSet", "windKindSet", "timeSet", "lightSet"):
             self.assertIn(key, proto["safe_control_keys"])
-        # Physical panel (0x15-0x1B), weak (0x27/0x29/0x2B), and server (0x30/0x35-0x3B).
+        # Live-verified runningMode values from 7 FV-JDBQVL2-W diagnostic dumps (#27).
+        self.assertEqual(proto["standby_run_mode"], 0)
+        self.assertEqual(proto["default_on_run_mode"], 3)
+        self.assertNotIn("取暖", proto["option_to_run_mode"])
         for code, expected in (
-            (0x30, "待机"),
-            (0x15, "取暖"),
-            (0x35, "取暖"),
-            (0x16, "换气"),
-            (0x17, "换气"),
-            (0x27, "换气"),
-            (0x36, "换气"),
-            (0x18, "凉干燥"),
-            (0x19, "凉干燥"),
-            (0x29, "凉干燥"),
-            (0x38, "凉干燥"),
-            (0x1A, "热干燥"),
-            (0x1B, "热干燥"),
-            (0x2B, "热干燥"),
-            (0x3A, "热干燥"),
+            (0, "待机"),
+            (3, "换气"),
+            (4, "凉干燥"),
+            (5, "热干燥"),
+            (6, "纳诺怡"),
         ):
             self.assertEqual(proto["run_mode_to_option"][code], expected)
-            self.assertIn(expected, proto["option_to_run_mode"])
+            self.assertEqual(proto["option_to_run_mode"][expected], code)
             allowed = proto["extra_selects"][0]["options_by_field_value"]["allowed_values"]
             self.assertIn(code, allowed)
+        self.assertEqual(
+            proto["extra_selects"][1]["options"],
+            {0: "关闭", 1: "黄灯", 2: "白灯", 3: "夜灯"},
+        )
 
     def test_device_token_formula_preserves_suffix_case(self):
         """Mixed-case suffixes (Fridge-42, Aircle-05-15) must not be uppercased."""
