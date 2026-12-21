@@ -593,6 +593,70 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(params["timeSet"], expected_time_set)
                 self.assertNotIn("gasCheckSet", params)
 
+    async def test_jdbqvl2_run_mode_commands_echo_remembered_fields(self):
+        # Issue #27: switching JDBQVL2 out of standby with timeSet=255 did nothing.
+        # Echo remembered per-mode fields from the 48-field status_all dump (#16).
+        rem_status = {
+            "remWarmTimeSet": 3,
+            "remWarmWindDirec": 3,
+            "remWarmWindKind": 1,
+            "remVentilationTimeSet": 3,
+            "remCoolDryTimeSet": 3,
+            "remCoolDryWindDirec": 6,
+            "remCoolDryWindKind": 1,
+            "remHotDryTimeSet": 16,
+            "remHotDryWindDirec": 6,
+            "remHotDryWindKind": 1,
+        }
+        cases = (
+            (const.RUN_MODE_STANDBY, 0x00, {"timeSet": 255, "windDirectionSet": 255, "windKindSet": 255}),
+            (const.RUN_MODE_HEAT, 0x25, {"timeSet": 3, "windDirectionSet": 3, "windKindSet": 1}),
+            (const.RUN_MODE_EXAIR, 0x26, {"timeSet": 3, "windDirectionSet": 255, "windKindSet": 255}),
+            (const.RUN_MODE_COOL_DRY, 0x28, {"timeSet": 3, "windDirectionSet": 6, "windKindSet": 1}),
+            (const.RUN_MODE_HEAT_DRY, 0x2A, {"timeSet": 16, "windDirectionSet": 6, "windKindSet": 1}),
+        )
+        for option, wire_mode, expected in cases:
+            with self.subTest(option=option):
+                coordinator = make_coordinator(
+                    const.DEVICE_SUBTYPE_YUBA_JDBQVL2, "JDBQVL2"
+                )
+                coordinator._last_params = {
+                    **coordinator._default_params,
+                    **rem_status,
+                    "runM": 0x00,
+                }
+                posted = await self._send(
+                    coordinator,
+                    lambda opt=option, coord=coordinator: coord.async_set_run_mode(opt),
+                )
+                self.assertEqual(len(posted), 1)
+                params = posted[0][1]["params"]
+                self.assertEqual(params["runningMode"], wire_mode)
+                for key, val in expected.items():
+                    self.assertEqual(params[key], val)
+                self.assertEqual(params["DIYnextStepNo"], 2)
+
+        # Skip zero/sentinel remembered timeSet values safely.
+        coordinator = make_coordinator(const.DEVICE_SUBTYPE_YUBA_JDBQVL2, "JDBQVL2")
+        coordinator._last_params = {
+            **coordinator._default_params,
+            "runM": 0x00,
+            "remVentilationTimeSet": 0,
+            "remCoolDryTimeSet": 255,
+            "remCoolDryWindDirec": 6,
+            "remCoolDryWindKind": 255,
+        }
+        posted = await self._send(
+            coordinator, lambda: coordinator.async_set_run_mode(const.RUN_MODE_EXAIR)
+        )
+        self.assertEqual(posted[0][1]["params"]["timeSet"], 255)
+        posted = await self._send(
+            coordinator, lambda: coordinator.async_set_run_mode(const.RUN_MODE_COOL_DRY)
+        )
+        self.assertEqual(posted[0][1]["params"]["timeSet"], 255)
+        self.assertEqual(posted[0][1]["params"]["windDirectionSet"], 6)
+        self.assertEqual(posted[0][1]["params"]["windKindSet"], 255)
+
     async def test_power_helpers_use_running_mode(self):
         coordinator = make_coordinator(const.DEVICE_SUBTYPE_YUBA, "Aircle-05-15")
         coordinator._last_params = {**coordinator._default_params, "runM": 0x00}
@@ -687,8 +751,8 @@ class YubaEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mode_select.current_option, "待机")
         self.assertFalse(timer_select.available)
 
-        # 取暖 (0x25): 15/30/60/180 only (no 6小时 or 连续).
-        coordinator.update({"runM": 0x25, "timeSet": 30})
+        # 取暖 (0x25): wire codes 3/6/12/16 only (no 6小时 or 连续).
+        coordinator.update({"runM": 0x25, "timeSet": 6})
         self.assertTrue(timer_select.available)
         self.assertEqual(timer_select.options, ["15分钟", "30分钟", "1小时", "3小时"])
         self.assertEqual(timer_select.current_option, "30分钟")
@@ -697,9 +761,9 @@ class YubaEntityTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HomeAssistantError):
             await timer_select.async_select_option("6小时")
         await timer_select.async_select_option("1小时")
-        coordinator.async_set_field.assert_awaited_once_with("timeSet", 60)
+        coordinator.async_set_field.assert_awaited_once_with("timeSet", 12)
 
-        # 换气 (0x26): allows 6小时 and 连续 (0x23).
+        # 换气 (0x26): allows 6小时 (22) and 连续 (0x23).
         coordinator.async_set_field.reset_mock()
         coordinator.update({"runM": 0x26, "timeSet": const.YUBA_TIME_CONTINUOUS})
         self.assertEqual(
@@ -710,14 +774,54 @@ class YubaEntityTests(unittest.IsolatedAsyncioTestCase):
         await timer_select.async_select_option("连续")
         coordinator.async_set_field.assert_awaited_once_with("timeSet", 0x23)
 
-        # 热干燥 (0x2A): allows 6小时, disallows 连续.
-        coordinator.update({"runM": 0x2A, "timeSet": 360})
+        # 热干燥 (0x2A): allows 6小时 (22), disallows 连续.
+        coordinator.update({"runM": 0x2A, "timeSet": 22})
         self.assertEqual(
             timer_select.options,
             ["15分钟", "30分钟", "1小时", "3小时", "6小时"],
         )
+        self.assertEqual(timer_select.current_option, "6小时")
         with self.assertRaises(HomeAssistantError):
             await timer_select.async_select_option("连续")
+
+        for unsubscribe in cleanup:
+            unsubscribe()
+
+    async def test_jdbqvl2_physical_panel_modes_and_wire_timer_select(self):
+        coordinator = FakeEntityCoordinator(
+            {"runM": 0x00, "timeSet": 0}, subtype="YUBA_JDBQVL2"
+        )
+        entities, cleanup = await self._setup(select, [coordinator])
+        mode_select, timer_select = entities
+
+        self.assertEqual(mode_select.current_option, "待机")
+        self.assertFalse(timer_select.available)
+
+        for wire_mode, expected_mode, wire_time, expected_time in (
+            (0x15, "取暖", 3, "15分钟"),
+            (0x16, "换气", 12, "1小时"),
+            (0x17, "换气", 35, "连续"),
+            (0x27, "换气", 6, "30分钟"),
+            (0x18, "凉干燥", 16, "3小时"),
+            (0x19, "凉干燥", 22, "6小时"),
+            (0x1A, "热干燥", 16, "3小时"),
+            (0x1B, "热干燥", 3, "15分钟"),
+            (0x35, "取暖", 6, "30分钟"),
+            (0x30, "待机", 0, None),
+        ):
+            with self.subTest(wire_mode=wire_mode):
+                coordinator.update({"runM": wire_mode, "timeSet": wire_time})
+                self.assertEqual(mode_select.current_option, expected_mode)
+                self.assertIn(mode_select.current_option, mode_select.options)
+                if wire_mode == 0x30:
+                    self.assertFalse(timer_select.available)
+                else:
+                    self.assertTrue(timer_select.available)
+                    self.assertEqual(timer_select.current_option, expected_time)
+
+        coordinator.update({"runM": 0x16, "timeSet": 3})
+        await timer_select.async_select_option("1小时")
+        coordinator.async_set_field.assert_awaited_once_with("timeSet", 12)
 
         for unsubscribe in cleanup:
             unsubscribe()
