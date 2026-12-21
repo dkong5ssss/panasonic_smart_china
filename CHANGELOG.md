@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.5
+
+- **空调 / 风管机（`0900`，PR #34，Refs #23）**：
+  - 对照松下官方 `0900/AirconET` 控制页脚本（`js/index.js` 在 `RUN_MODE.DRY` 下隐藏 `setTemperature < 32` 或 `> 60` 的非数值预设；`js/airconSetting.js` 仅展示 `setTemperature * 0.5 <= 30`）：`climate.py` 的 `target_temperature` 新增 `[min_temp, max_temp]` 范围过滤，超出时返回 `None`。
+  - 修复除湿 / 送风（纳诺怡）模式下因设备上报占位值（如 `setTemperature=192` / `0xC0`）导致目标温度误显示为 `96.0℃` 的问题；未改动任何 `domain`、`unique_id` 或写入逻辑，实机确认后关闭 #23。
+
 ## 2.1.4
 
 - **风管机（`0900` / `AC_DUCTED_0900`，PR #32，Refs #23）**：
