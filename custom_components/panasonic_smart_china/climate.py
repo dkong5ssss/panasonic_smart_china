@@ -57,7 +57,6 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
         self._attr_device_info = coordinator.ha_device_info
         self._attr_min_temp = spec.min_temp
         self._attr_max_temp = spec.max_temp
-        self._attr_target_temperature_step = spec.temp_step
         self._attr_hvac_modes = [HVACMode.OFF] + [
             _STR_TO_HVAC[mode]
             for mode in spec.hvac_to_wire
@@ -90,6 +89,23 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
             return {**self._spec.command_extra, **changes}
         return changes
 
+    def _effective_temp_scale(self) -> float:
+        spec = self._spec
+        if spec.temp_scale_field and spec.temp_scale_by_value:
+            mode = self._int_field(spec.temp_scale_field)
+            if mode is not None and mode in spec.temp_scale_by_value:
+                return spec.temp_scale_by_value[mode]
+        return spec.temp_scale
+
+    @property
+    def target_temperature_step(self) -> float:
+        spec = self._spec
+        if spec.temp_scale_field and spec.temp_step_by_value:
+            mode = self._int_field(spec.temp_scale_field)
+            if mode is not None and mode in spec.temp_step_by_value:
+                return spec.temp_step_by_value[mode]
+        return spec.temp_step
+
     @property
     def available(self) -> bool:
         return self.coordinator.last_update_success
@@ -98,7 +114,7 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
     def current_temperature(self) -> float | None:
         for key in self._spec.current_temp_keys:
             val = self._int_field(key)
-            if val is None or val in (127, 255, 65535):
+            if val is None or val in (127, 128, 255, 65535):
                 continue
             return round(val / self._spec.temp_scale, 1)
         return None
@@ -108,7 +124,7 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
         val = self._int_field(self._spec.temp_field)
         if val is None or val in (255, 65535):
             return None
-        temp = round(val / self._spec.temp_scale, 1)
+        temp = round(val / self._effective_temp_scale(), 1)
         # Official 0900/AirconET js/index.js hides non-numeric dry-mode presets
         # (e.g. setTemperature=192 -> 96.0°C, outside 32..60 / 16..30°C) and
         # js/airconSetting.js only displays setTemperature * 0.5 <= 30.
@@ -172,7 +188,7 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
         # Guard against polluting stored target temperature while powered off.
         if not self._is_power_on():
             return
-        wire_temp = int(round(float(temperature) * self._spec.temp_scale))
+        wire_temp = int(round(float(temperature) * self._effective_temp_scale()))
         await self.coordinator.async_set_fields(
             self._with_extra({self._spec.temp_field: wire_temp})
         )

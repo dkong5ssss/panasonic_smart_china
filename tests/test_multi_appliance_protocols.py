@@ -142,6 +142,22 @@ class MultiApplianceProtocolTests(unittest.TestCase):
         self.assertEqual(spec.power_on_value, 48)
         self.assertEqual(spec.power_off_value, 49)
 
+    def test_split_ac_0900_temptype_scaling_and_inhale_sentinels(self):
+        # Official 0900/AirconCommon JS: tempType=0 uses 1°C integers (step=1.0),
+        # tempType=1 uses 0.5°C half-degrees (step=0.5). CS-CA50K410N (Refs #36)
+        # reports tempType=0, setTemperature=30, and inhaleTemperature=128 (0x80).
+        proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_AC_SPLIT_0900]
+        spec = proto["climate_spec"]
+        self.assertEqual(spec.temp_scale_field, "tempType")
+        self.assertEqual(spec.temp_scale_by_value, {0: 1.0, 1: 2.0})
+        self.assertEqual(spec.temp_step_by_value, {0: 1.0, 1: 0.5})
+        self.assertNotIn("tempType", proto["safe_control_keys"])
+        intake = next(
+            s for s in proto["declarative_sensors"] if s.key == "inhaleTemperature"
+        )
+        self.assertIn(127, intake.invalid_values)
+        self.assertIn(128, intake.invalid_values)
+
     def test_ducted_ac_0900_maps_nanoe_mode_as_fan_only(self):
         # Official 0900/AirconET constants.js: RUN_MODE.FAN == 0x06 and
         # RUN_MODE_STR[6] == "nanoe" — the standalone nanoe menu entry the
