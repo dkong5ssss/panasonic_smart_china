@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.9
+
+- **浴霸（`0820` / `YUBA_JDBQVL2`，PR #43，Refs #27）**：
+  - 基于 `FV-JDBQVL2-W` 实机 7 份设备级诊断包（开黄灯/开白灯/开夜灯/换气/凉干燥/热干燥/纳诺怡），修复 `YUBA_JDBQVL2` 的 `runningMode` 线协议枚举（由误用的 `RB20VL1`/`54BA1C` 码 `37/38/40/42` 改为实测值：`0`=待机、`3`=换气、`4`=凉干燥、`5`=热干燥、`6`=纳诺怡），新增「纳诺怡」模式；`default_on_run_mode` 同步改为 `3`（换气），未实测的「取暖 / 全暖（宝宝模式）」暂从可写选项移除以免猜测 `1`/`2`。
+  - 将 `YUBA_JDBQVL2_MODE_ALLOWED_TIME_SETS` 与 `YUBA_JDBQVL2_RUN_MODE_REMEMBERED_FIELDS` 重建为 `3/4/5/6` 键位（补充 `6: remNanoeTimeSet`）。`windVoSet` 暂未加入共享的 12 字段 `FV54BA1C` 写 bean，待实机验证确认。
+  - 新增仅针对 `YUBA_JDBQVL2` 的「照明模式」`select` 实体（`panasonic_{device_id}_light_mode`，映射实测 `lightSet`：`0`=关闭、`1`=黄灯、`2`=白灯、`3`=夜灯），既有 `light` 实体 `unique_id` 与 `domain` 保持不变。
+  - `YUBA_JDBQVL2` 仍保持 `experimental` 标记，待实机确认写入 `runningMode=3/4/5/6` 与 `lightSet=2/3` 生效。
+
 ## 2.1.8
 
 - **浴霸（`0820` / `YUBA_JDBQVL2`，PR #41，Refs #27）**：
