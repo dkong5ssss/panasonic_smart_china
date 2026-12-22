@@ -246,6 +246,13 @@ class MultiApplianceProtocolTests(unittest.TestCase):
             proto["run_mode_remembered_fields"][6],
             {"timeSet": "remNanoeTimeSet"},
         )
+        self.assertEqual(
+            proto["run_mode_linked_changes"],
+            {
+                3: {"windDirectionSet": 6, "windKindSet": 1},
+                6: {"windDirectionSet": 6, "windKindSet": 2},
+            },
+        )
         for key in ("windDirectionSet", "windKindSet", "timeSet", "lightSet"):
             self.assertIn(key, proto["safe_control_keys"])
         # Live-verified runningMode values from 7 FV-JDBQVL2-W diagnostic dumps (#27).
