@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.10
+
+- **浴霸（`0820` / `YUBA_JDBQVL2`，PR #45，Refs #27）**：
+  - 基于 `v2.1.9` 实机调试日志与 7 份 `FV-JDBQVL2-W` 设备级诊断包及官方 `0820/54BA1C` 控制页 `menuPage.js`（`case 6`）：`凉干燥`（`4`）/ `热干燥`（`5`）在不带 `windVoSet`、但带上非 `255` 的 `windDirectionSet=6` 与 `windKindSet=1` 时已可正常工作，而 `换气`（`3`）/ `纳诺怡`（`6`）因 `statusAll` 无对应 `rem*WindDirec` / `rem*WindKind` 导致下发 `255/255` 后被设备忽略并回退。
+  - 为 `YUBA_JDBQVL2` 新增 `YUBA_JDBQVL2_RUN_MODE_LINKED_CHANGES`，下发 `换气`（`3`）时补充 `windDirectionSet=6, windKindSet=1`，下发 `纳诺怡`（`6`）时补充 `windDirectionSet=6, windKindSet=2`（同时保留 `remVentilationTimeSet` / `remNanoeTimeSet` 记忆定时回填）。
+  - 继续保留已验证的 12 字段 `FV54BA1C` 写 bean（暂不引入未经实测的 `windVoSet`），`YUBA_JDBQVL2` 仍保持 `experimental` 标记；未改动 `domain` 或既有实体 `unique_id`。
+
 ## 2.1.9
 
 - **浴霸（`0820` / `YUBA_JDBQVL2`，PR #43，Refs #27）**：
