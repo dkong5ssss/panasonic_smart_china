@@ -609,10 +609,10 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
         }
         cases = (
             (const.RUN_MODE_STANDBY, 0, {"timeSet": 255, "windDirectionSet": 255, "windKindSet": 255}),
-            (const.RUN_MODE_EXAIR, 3, {"timeSet": 12, "windDirectionSet": 255, "windKindSet": 255}),
+            (const.RUN_MODE_EXAIR, 3, {"timeSet": 12, "windDirectionSet": 6, "windKindSet": 1}),
             (const.RUN_MODE_COOL_DRY, 4, {"timeSet": 6, "windDirectionSet": 6, "windKindSet": 1}),
             (const.RUN_MODE_HEAT_DRY, 5, {"timeSet": 6, "windDirectionSet": 6, "windKindSet": 1}),
-            (const.RUN_MODE_NANOE, 6, {"timeSet": 3, "windDirectionSet": 255, "windKindSet": 255}),
+            (const.RUN_MODE_NANOE, 6, {"timeSet": 3, "windDirectionSet": 6, "windKindSet": 2}),
         )
         for option, wire_mode, expected in cases:
             with self.subTest(option=option):
@@ -650,6 +650,8 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(posted[0][1]["params"]["runningMode"], 3)
         self.assertEqual(posted[0][1]["params"]["timeSet"], 255)
+        self.assertEqual(posted[0][1]["params"]["windDirectionSet"], 6)
+        self.assertEqual(posted[0][1]["params"]["windKindSet"], 1)
         posted = await self._send(
             coordinator, lambda: coordinator.async_set_run_mode(const.RUN_MODE_COOL_DRY)
         )

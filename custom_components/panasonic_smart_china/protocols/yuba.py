@@ -143,9 +143,11 @@ YUBA_MODE_ALLOWED_TIME_SETS = {
 #   0=待机, 3=换气, 4=凉干燥, 5=热干燥, 6=纳诺怡.
 # 取暖 / 全暖(宝宝模式) are omitted until a live dump confirms 1 vs 2
 # (national regulation disables remote heating in the official App).
-# Note: statusAll also reports windVoSet (0 for 换气, 1 for 凉干燥/热干燥/纳诺怡,
-# 255 for 待机), which is intentionally not added to the shared FV54BA1C SET
-# bean until live writes confirm whether runningMode=3/4/5/6 requires it.
+# Live v2.1.9 testing confirmed 凉干燥(4)/热干燥(5) work without windVoSet when
+# windDirectionSet/windKindSet are non-255, while 换气(3)/纳诺怡(6) were ignored
+# when both fields remained 255. windVoSet is still intentionally omitted from
+# the 12-field FV54BA1C SET bean until live testing confirms whether 换气(3)
+# also requires it.
 YUBA_JDBQVL2_RUN_MODE_TO_OPTION = {
     0: RUN_MODE_STANDBY,
     3: RUN_MODE_EXAIR,
@@ -198,6 +200,14 @@ YUBA_JDBQVL2_RUN_MODE_REMEMBERED_FIELDS = {
     6: {
         "timeSet": "remNanoeTimeSet",
     },
+}
+
+# Companion fields observed in live FV-JDBQVL2-W dumps (issue #27) and official
+# 0820/54BA1C menuPage.js case 6 (WINDDIR_VAL.AUTO=6, WIND_KIND.PROLIFERATION=2).
+# 换气(3) and 纳诺怡(6) do not expose rem*WindDirec / rem*WindKind in statusAll.
+YUBA_JDBQVL2_RUN_MODE_LINKED_CHANGES = {
+    3: {"windDirectionSet": 6, "windKindSet": 1},
+    6: {"windDirectionSet": 6, "windKindSet": 2},
 }
 
 YUBA_ALARM_STATUS_MAP = {
@@ -465,6 +475,7 @@ YUBA_PROTOCOLS = {
         "air_volume_steps": [],
         "run_mode_to_option": YUBA_JDBQVL2_RUN_MODE_TO_OPTION,
         "option_to_run_mode": YUBA_JDBQVL2_OPTION_TO_RUN_MODE,
+        "run_mode_linked_changes": YUBA_JDBQVL2_RUN_MODE_LINKED_CHANGES,
         "run_mode_remembered_fields": YUBA_JDBQVL2_RUN_MODE_REMEMBERED_FIELDS,
         "power_via_run_mode": True,
         "standby_run_mode": 0,
