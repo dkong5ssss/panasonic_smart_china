@@ -249,12 +249,20 @@ class MultiApplianceProtocolTests(unittest.TestCase):
         self.assertEqual(
             proto["run_mode_linked_changes"],
             {
-                3: {"windDirectionSet": 6, "windKindSet": 1},
+                3: {"windDirectionSet": 6, "windKindSet": 1, "windVoSet": 0},
                 6: {"windDirectionSet": 6, "windKindSet": 2},
             },
         )
-        for key in ("windDirectionSet", "windKindSet", "timeSet", "lightSet"):
+        for key in ("windDirectionSet", "windKindSet", "windVoSet", "timeSet", "lightSet"):
             self.assertIn(key, proto["safe_control_keys"])
+        self.assertIn("windVoSet", proto["control_bean_keys"])
+        self.assertEqual(len(proto["control_bean_keys"]), 13)
+        self.assertEqual(proto["control_params"]["windVoSet"], 255)
+        # Shared YUBA / YUBA_54BA1C keep their existing 12-field beans untouched.
+        for shared_subtype in (const.DEVICE_SUBTYPE_YUBA, const.DEVICE_SUBTYPE_YUBA_54BA1C):
+            shared_proto = const.SUPPORTED_PROTOCOLS[shared_subtype]
+            self.assertNotIn("windVoSet", shared_proto["control_bean_keys"])
+            self.assertEqual(len(shared_proto["control_bean_keys"]), 12)
         # Live-verified runningMode values from 7 FV-JDBQVL2-W diagnostic dumps (#27).
         self.assertEqual(proto["standby_run_mode"], 0)
         self.assertEqual(proto["default_on_run_mode"], 3)
