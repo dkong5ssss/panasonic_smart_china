@@ -53,6 +53,23 @@ def spec_for(key):
     return next(spec for spec in sensor.SENSOR_SPECS if spec.key == key)
 
 
+class ApplianceIsolationTests(unittest.TestCase):
+    def test_fallback_requires_known_erv_category_and_valid_fields(self):
+        data = {"oaPMC": 255, "oaHumC": 255, "raCo2C": 450}
+        erv = FakeCoordinator(data, subtype="UNKNOWN", device_id="abc_0800_model")
+        self.assertEqual(
+            {spec.key for spec in sensor._specs_for_coordinator(erv)},
+            {"oaPMC", "raCO2C"},
+        )
+        for device_id in ("abc_0840_model", "ambiguous"):
+            device = FakeCoordinator(data, subtype="UNKNOWN", device_id=device_id)
+            self.assertEqual(sensor._specs_for_coordinator(device), ())
+
+    def test_non_erv_never_uses_erv_whitelist(self):
+        device = FakeCoordinator({"oaPMC": 12}, subtype="LD6C", device_id="abc_0840_model")
+        self.assertEqual(sensor._specs_for_coordinator(device), ())
+
+
 class LD6CSensorTests(unittest.TestCase):
     def test_valid_optional_fields_keep_existing_entities(self):
         coordinator = FakeCoordinator({"raPMC": 12, "resFilClTL": 48})
@@ -178,6 +195,20 @@ class LD6CDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         await platform.async_setup_entry(account, entry, entities.extend)
         return entities, cleanup
 
+    async def test_generic_erv_discovers_only_valid_readings_once(self):
+        coordinator = FakeCoordinator(
+            {"oaPMC": 65535, "oaHumC": 255}, subtype="UNKNOWN",
+            device_id="abc_0800_model",
+        )
+        entities, cleanup = await self._setup(sensor, [coordinator])
+        self.assertEqual(entities, [])
+        coordinator.update({"oaPMC": 255, "oaHumC": 50})
+        self.assertEqual({item._spec.key for item in entities}, {"oaPMC", "oaHumC"})
+        coordinator.update({"oaPMC": 255, "oaHumC": 50})
+        self.assertEqual(len(entities), 2)
+        for unsubscribe in cleanup:
+            unsubscribe()
+
     async def test_sensor_late_discovery_is_unique_and_cleans_up(self):
         coordinator = FakeCoordinator({"raPMC": 65535, "resFilClTL": 65535})
         entities, cleanup = await self._setup(sensor, [coordinator])
@@ -226,13 +257,14 @@ class LD6CDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProtocolBoundaryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_unknown_protocol_retains_existing_sensor_discovery(self):
+    async def test_unknown_erv_protocol_discovers_valid_sensor_values(self):
         coordinator = FakeCoordinator(
-            {"raPMC": 12, "resFilClTL": 48, "oaTeC": 23}, subtype="UNKNOWN"
+            {"raPMC": 12, "resFilClTL": 48, "oaTeC": 23},
+            subtype="UNKNOWN", device_id="abc_0800_model",
         )
         self.assertEqual(
             {spec.key for spec in sensor._specs_for_coordinator(coordinator)},
-            {"raPMC", "oaTeC"},
+            {"raPMC", "resFilClTL", "oaTeC"},
         )
 
     async def test_auto_protocol_can_resolve_to_ld6c(self):

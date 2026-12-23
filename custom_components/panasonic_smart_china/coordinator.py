@@ -199,8 +199,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             "allow_non_json_set_response", False
         )
         self._referer_template = protocol.get("referer_template", "")
-        self._supports_fan_entity = protocol.get("supports_fan_entity", True)
-        self._supports_holiday_switch = protocol.get("supports_holiday_switch", True)
+        self._supports_fan_entity = protocol.get("supports_fan_entity", False)
+        self._supports_holiday_switch = protocol.get("supports_holiday_switch", False)
         self._url_get = protocol["get_url"]
         self._url_set = protocol["set_url"]
 
@@ -235,6 +235,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             "status_request_id": 1,
             "status_ui_version": 4.0,
             "set_request_id": 1,
+            "supports_fan_entity": True,
+            "supports_holiday_switch": True,
         }
 
     # --- Identity & capability properties -----------------------------------
@@ -462,6 +464,21 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
 
     @property
     def extra_state_attributes(self) -> dict:
+        if self.device_category is not None and self.device_category not in ERV_CATEGORIES:
+            attrs = {
+                "device_id": self._device_id,
+                "device_category": self.device_category,
+                "device_subtype": self._device_subtype,
+                "offline": self._last_params.get("offline"),
+            }
+            for key in (
+                "lightSet", "timeSet", "timeHourLeft", "timeMinuteLeft",
+                "alarmStatus", "otaStatus", "warmTempset", "windDirectionSet",
+                "windKindSet",
+            ):
+                if key in self._last_params:
+                    attrs[key] = self._last_params[key]
+            return attrs
         attrs = {
             "device_id": self._device_id,
             "device_category": self.device_category,
