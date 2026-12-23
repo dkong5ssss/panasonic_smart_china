@@ -1158,7 +1158,6 @@ ERV_PROTOCOLS = {
         # Sensors from the live MidERV GET (verified on FV-09ZVDH1C); control
         # state from statusAll, same as CABINET.
         "get_url": "https://app.psmartcloud.com/App/ADevGetStatusMidERV",
-        # Official 0800/ERV-01 web control page (api_utility.js).
         "set_url": "https://app.psmartcloud.com/App/ADevSetStatusInfoERV",
         "default_params": DEFAULT_ERV_PARAMS,
         "control_params": ERV_SET_DEFAULT_PARAMS,
@@ -1267,7 +1266,7 @@ ERV_PROTOCOLS = {
         "status_ui_version": 4.0,
         "set_request_id": 1,
         # Only for devices whose cloud devSubTypeId is smallErvSec, and for
-        # those it is the only protocol probed (see erv._pinned_subtype).
+        # those it is the only protocol probed (see coordinator._pinned_subtype).
         "dev_sub_type_prefixes": ("SMALLERVSEC",),
         "pin_by_dev_sub_type": True,
     },
