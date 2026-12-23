@@ -608,11 +608,11 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
             "remNanoeTimeSet": 3,
         }
         cases = (
-            (const.RUN_MODE_STANDBY, 0, {"timeSet": 255, "windDirectionSet": 255, "windKindSet": 255}),
-            (const.RUN_MODE_EXAIR, 3, {"timeSet": 12, "windDirectionSet": 6, "windKindSet": 1}),
-            (const.RUN_MODE_COOL_DRY, 4, {"timeSet": 6, "windDirectionSet": 6, "windKindSet": 1}),
-            (const.RUN_MODE_HEAT_DRY, 5, {"timeSet": 6, "windDirectionSet": 6, "windKindSet": 1}),
-            (const.RUN_MODE_NANOE, 6, {"timeSet": 3, "windDirectionSet": 6, "windKindSet": 2}),
+            (const.RUN_MODE_STANDBY, 0, {"timeSet": 255, "windDirectionSet": 255, "windKindSet": 255, "windVoSet": 255}),
+            (const.RUN_MODE_EXAIR, 3, {"timeSet": 12, "windDirectionSet": 6, "windKindSet": 1, "windVoSet": 0}),
+            (const.RUN_MODE_COOL_DRY, 4, {"timeSet": 6, "windDirectionSet": 6, "windKindSet": 1, "windVoSet": 255}),
+            (const.RUN_MODE_HEAT_DRY, 5, {"timeSet": 6, "windDirectionSet": 6, "windKindSet": 1, "windVoSet": 255}),
+            (const.RUN_MODE_NANOE, 6, {"timeSet": 3, "windDirectionSet": 6, "windKindSet": 2, "windVoSet": 255}),
         )
         for option, wire_mode, expected in cases:
             with self.subTest(option=option):
@@ -630,6 +630,7 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(len(posted), 1)
                 params = posted[0][1]["params"]
+                self.assertEqual(len(params), 13)
                 self.assertEqual(params["runningMode"], wire_mode)
                 for key, val in expected.items():
                     self.assertEqual(params[key], val)
@@ -652,6 +653,7 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(posted[0][1]["params"]["timeSet"], 255)
         self.assertEqual(posted[0][1]["params"]["windDirectionSet"], 6)
         self.assertEqual(posted[0][1]["params"]["windKindSet"], 1)
+        self.assertEqual(posted[0][1]["params"]["windVoSet"], 0)
         posted = await self._send(
             coordinator, lambda: coordinator.async_set_run_mode(const.RUN_MODE_COOL_DRY)
         )
@@ -659,6 +661,7 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(posted[0][1]["params"]["timeSet"], 255)
         self.assertEqual(posted[0][1]["params"]["windDirectionSet"], 6)
         self.assertEqual(posted[0][1]["params"]["windKindSet"], 255)
+        self.assertEqual(posted[0][1]["params"]["windVoSet"], 255)
         posted_heat = await self._send(
             coordinator, lambda: coordinator.async_set_run_mode(const.RUN_MODE_HEAT)
         )

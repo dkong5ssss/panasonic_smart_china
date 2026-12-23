@@ -143,11 +143,11 @@ YUBA_MODE_ALLOWED_TIME_SETS = {
 #   0=待机, 3=换气, 4=凉干燥, 5=热干燥, 6=纳诺怡.
 # 取暖 / 全暖(宝宝模式) are omitted until a live dump confirms 1 vs 2
 # (national regulation disables remote heating in the official App).
-# Live v2.1.9 testing confirmed 凉干燥(4)/热干燥(5) work without windVoSet when
-# windDirectionSet/windKindSet are non-255, while 换气(3)/纳诺怡(6) were ignored
-# when both fields remained 255. windVoSet is still intentionally omitted from
-# the 12-field FV54BA1C SET bean until live testing confirms whether 换气(3)
-# also requires it.
+# Live v2.1.10 testing confirmed 凉干燥(4)/热干燥(5)/纳诺怡(6) work without
+# windVoSet (live dumps report windVoSet=1 for those modes), while 换气(3)
+# still reverted and is the only exposed mode with windVoSet=0 and its own
+# remVentilationWindVoSet field. Use a JDBQVL2-only 13-field SET bean to send
+# windVoSet=0 for 换气(3) without altering the shared 12-field FV54BA1C bean.
 YUBA_JDBQVL2_RUN_MODE_TO_OPTION = {
     0: RUN_MODE_STANDBY,
     3: RUN_MODE_EXAIR,
@@ -206,7 +206,7 @@ YUBA_JDBQVL2_RUN_MODE_REMEMBERED_FIELDS = {
 # 0820/54BA1C menuPage.js case 6 (WINDDIR_VAL.AUTO=6, WIND_KIND.PROLIFERATION=2).
 # 换气(3) and 纳诺怡(6) do not expose rem*WindDirec / rem*WindKind in statusAll.
 YUBA_JDBQVL2_RUN_MODE_LINKED_CHANGES = {
-    3: {"windDirectionSet": 6, "windKindSet": 1},
+    3: {"windDirectionSet": 6, "windKindSet": 1, "windVoSet": 0},
     6: {"windDirectionSet": 6, "windKindSet": 2},
 }
 
@@ -307,7 +307,13 @@ YUBA_JDBQVL2_SAFE_CONTROL_KEYS = [
     "lightSet",
     "windDirectionSet",
     "windKindSet",
+    "windVoSet",
 ]
+
+YUBA_JDBQVL2_SET_DEFAULT_PARAMS = {
+    **YUBA_SET_DEFAULT_PARAMS,
+    "windVoSet": 255,
+}
 
 YUBA_54BA1C_SAFE_CONTROL_KEYS = [
     "runningMode",
@@ -319,6 +325,7 @@ YUBA_54BA1C_SAFE_CONTROL_KEYS = [
 ]
 
 YUBA_CONTROL_BEAN_KEYS = tuple(YUBA_SET_DEFAULT_PARAMS.keys())
+YUBA_JDBQVL2_CONTROL_BEAN_KEYS = tuple(YUBA_JDBQVL2_SET_DEFAULT_PARAMS.keys())
 YUBA_54BA1C_CONTROL_BEAN_KEYS = tuple(YUBA_54BA1C_SET_DEFAULT_PARAMS.keys())
 
 YUBA_EXTRA_SELECTS = (
@@ -465,11 +472,11 @@ YUBA_PROTOCOLS = {
         "get_url": f"{API_BASE}UsrGetBindDevInfo",
         "set_url": f"{API_BASE}ADevSetStatusInfoFV54BA1C",
         "default_params": DEFAULT_YUBA_PARAMS,
-        "control_params": YUBA_SET_DEFAULT_PARAMS,
+        "control_params": YUBA_JDBQVL2_SET_DEFAULT_PARAMS,
         "merge_current_status_for_control": False,
         "single_field_commands": True,
         "safe_control_keys": YUBA_JDBQVL2_SAFE_CONTROL_KEYS,
-        "control_bean_keys": YUBA_CONTROL_BEAN_KEYS,
+        "control_bean_keys": YUBA_JDBQVL2_CONTROL_BEAN_KEYS,
         "preset_to_air_volume": {},
         "air_volume_to_preset": {},
         "air_volume_steps": [],
