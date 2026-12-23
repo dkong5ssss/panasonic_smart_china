@@ -41,6 +41,7 @@ from .const import (
     YUBA_TIME_CONTINUOUS,
     YUBA_TIME_CONTINUOUS_TEXT,
 )
+from .protocols.base import ERV_CATEGORIES, extract_device_category
 
 SENSOR_ALIASES = {
     "raCO2C": "raCo2C",
@@ -112,7 +113,10 @@ LD6C_OPTIONAL_SENSOR_KEYS = frozenset({"raPMC", "resFilClTL"})
 
 
 def _has_valid_optional_value(coordinator, key: str) -> bool:
-    raw = (coordinator.data or {}).get(key)
+    data = coordinator.data or {}
+    raw = data.get(key)
+    if raw is None and key in SENSOR_ALIASES:
+        raw = data.get(SENSOR_ALIASES[key])
     try:
         value = int(raw)
     except (TypeError, ValueError, OverflowError):
@@ -121,14 +125,17 @@ def _has_valid_optional_value(coordinator, key: str) -> bool:
 
 
 def _specs_for_coordinator(coordinator) -> tuple[ERVSensorSpec, ...]:
+    category = extract_device_category(coordinator.device_id)
+    if category is not None and category not in ERV_CATEGORIES:
+        return ()
     allowed_keys = SENSOR_KEYS_BY_SUBTYPE.get(coordinator.device_subtype)
     if allowed_keys is None:
-        data_keys = set((coordinator.data or {}).keys())
+        if category not in ERV_CATEGORIES:
+            return ()
         return tuple(
             spec
             for spec in SENSOR_SPECS
-            if spec.key != "resFilClTL"
-            and (spec.key in data_keys or SENSOR_ALIASES.get(spec.key) in data_keys)
+            if _has_valid_optional_value(coordinator, spec.key)
         )
     return tuple(
         spec

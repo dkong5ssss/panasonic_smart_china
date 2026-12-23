@@ -1430,6 +1430,12 @@ ERV_PROTOCOLS = {
     },
 }
 
+# ERV protocols historically defaulted to both entities; make that explicit
+# while preserving individual protocol overrides.
+for _protocol in ERV_PROTOCOLS.values():
+    _protocol.setdefault("supports_fan_entity", True)
+    _protocol.setdefault("supports_holiday_switch", True)
+
 SUPPORTED_ERV_CATEGORIES = {
     ERV_DEVICE_CATEGORY,
     ERV_DEVICE_CATEGORY_ALT,

@@ -21,6 +21,23 @@ def _expected_token(device_id: str) -> str:
 
 
 class MultiApplianceProtocolTests(unittest.TestCase):
+    def test_non_erv_legacy_sensor_maps_are_empty(self):
+        from custom_components.panasonic_smart_china.protocols import (
+            SENSOR_KEYS_BY_SUBTYPE, SUPPORTED_PROTOCOLS,
+        )
+        from custom_components.panasonic_smart_china.protocols.base import ERV_CATEGORIES
+        for name, protocol in SUPPORTED_PROTOCOLS.items():
+            if protocol.get("categories") and not set(protocol["categories"]) & ERV_CATEGORIES:
+                with self.subTest(name=name):
+                    self.assertEqual(SENSOR_KEYS_BY_SUBTYPE[name], ())
+
+    def test_erv_capabilities_are_explicit(self):
+        from custom_components.panasonic_smart_china.protocols.erv import ERV_PROTOCOLS
+        for name, protocol in ERV_PROTOCOLS.items():
+            with self.subTest(name=name):
+                self.assertTrue(protocol["supports_fan_entity"])
+                self.assertIn("supports_holiday_switch", protocol)
+
     def test_all_ten_categories_registered(self):
         expected_categories = {
             "0100",
