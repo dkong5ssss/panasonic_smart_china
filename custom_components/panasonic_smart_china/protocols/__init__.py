@@ -190,7 +190,7 @@ SENSOR_KEYS_BY_SUBTYPE: dict[str, tuple[str, ...]] = {
 SENSOR_INVALID_VALUES = dict(ERV_SENSOR_INVALID_VALUES)
 
 # Default protocol per non-ERV category when devSubTypeId is not pinned to a
-# specialized variant (e.g. category 0100 always uses FDevGetStatusInfo,
+# specialized variant (e.g. category 0100 defaults to FDevGetStatusInfo,
 # category 0900 defaults to ducted AC unless AirconCommon is detected).
 CATEGORY_DEFAULT_SUBTYPE: dict[str, str] = {
     CATEGORY_FRIDGE: DEVICE_SUBTYPE_FRIDGE_0100,
@@ -203,7 +203,7 @@ CATEGORY_DEFAULT_SUBTYPE: dict[str, str] = {
 }
 
 # Explicit devSubTypeId prefix -> subtype map for non-ERV pinned models
-# (checked longest prefix first inside the matching category bucket).
+# (checked in declaration order inside the matching category bucket).
 NON_ERV_PREFIX_MAP: tuple[tuple[str, str, str], ...] = (
     (CATEGORY_YUBA, "FV-54BA1C", DEVICE_SUBTYPE_YUBA_54BA1C),
     (CATEGORY_YUBA, "54BA1C", DEVICE_SUBTYPE_YUBA_54BA1C),
@@ -329,9 +329,8 @@ def detect_device_subtype(device_id: str, info: dict[str, Any] | None) -> str:
         default_subtype = CATEGORY_DEFAULT_SUBTYPE[category]
         proto = SUPPORTED_PROTOCOLS[default_subtype]
         prefixes = proto.get("dev_sub_type_prefixes")
-        # Category 0830 / 0840 require matching prefix when devSubTypeId is known
-        # to avoid grabbing unrelated devices, while 0100/0600/0610/0630/0900
-        # match any unit in that category.
+        # When a protocol declares prefixes and devSubTypeId is known,
+        # require a matching prefix before applying the category default.
         if not prefixes or not sub_type_id or any(
             sub_type_id.startswith(p) for p in prefixes
         ):

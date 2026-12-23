@@ -44,8 +44,8 @@ DEVICE_SUBTYPE_CABINET = "CABINET"
 # status reads worked, every SET returned a todoId but the unit ignored it.
 DEVICE_SUBTYPE_ERV = "ERV"
 # AUTO = device not matched by devSubTypeId or statusAll signature at config
-# time; the runtime probe loop in the coordinator will converge on a real
-# protocol on the first fetch and persist it back to the config entry.
+# time; the coordinator probes for a suitable protocol at runtime and may
+# persist a detected subtype to the config entry.
 DEVICE_SUBTYPE_AUTO = "AUTO"
 
 PRESET_LOW = "low"
@@ -562,9 +562,8 @@ DEFAULT_DEHUMID_MID_ERV_PARAMS = {
     "runM": 54,
 }
 
-# LD5C (FY-25ZDP1C) control state is reported by the device-list statusAll
-# payload under runningStatus/runningMode/airVolume; sensors come from the
-# MidERV endpoint. DEFAULT_LD5C_PARAMS uses the internal (mapped) names.
+# LD5C (FY-25ZDP1C) control state comes from the live Info GET, while sensors
+# come from the MidERV endpoint. DEFAULT_LD5C_PARAMS uses internal names.
 DEFAULT_LD5C_PARAMS = {
     "runSta": 0,
     "runM": 255,
@@ -1158,6 +1157,7 @@ ERV_PROTOCOLS = {
         # Sensors from the live MidERV GET (verified on FV-09ZVDH1C); control
         # state from statusAll, same as CABINET.
         "get_url": "https://app.psmartcloud.com/App/ADevGetStatusMidERV",
+        # Official 0800/ERV-01 web control page (api_utility.js).
         "set_url": "https://app.psmartcloud.com/App/ADevSetStatusInfoERV",
         "default_params": DEFAULT_ERV_PARAMS,
         "control_params": ERV_SET_DEFAULT_PARAMS,
