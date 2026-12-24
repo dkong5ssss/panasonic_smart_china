@@ -151,6 +151,50 @@ class MultiApplianceProtocolTests(unittest.TestCase):
         self.assertFalse(proto["set_identity_top_level"])
         self.assertNotIn("tH1", proto["safe_control_keys"])
 
+    def test_split_ac_sleep_official_sparse_commands_and_guard(self):
+        from custom_components.panasonic_smart_china.protocols.ac import split_ac_sleep_command
+
+        on = {"runStatus": 48, "sleep": 0, "sleepEx": 1}
+        self.assertEqual(split_ac_sleep_command(on, True), {
+            "buzzer": 65, "runStatus": 48, "highCool": 0, "sleep": 1,
+            "cool": 0, "lamp": 1, "windSet": 49, "rd": 0, "aidSleep": 0,
+        })
+        self.assertEqual(split_ac_sleep_command({**on, "sleep": 1}, False), {
+            "buzzer": 65, "runStatus": 48, "sleep": 0,
+        })
+        for status in ({**on, "runStatus": 49}, {**on, "runStatus": None},
+                       {**on, "sleepEx": 0}, {**on, "sleepEx": None},
+                       {**on, "sleep": 255}):
+            with self.subTest(status=status):
+                self.assertIsNone(split_ac_sleep_command(status, True))
+                self.assertIsNone(split_ac_sleep_command(status, False))
+
+    def test_split_ac_powerful_heat_experimental_sparse_and_guard(self):
+        from custom_components.panasonic_smart_china.protocols.ac import split_ac_powerful_heat_command
+
+        status = {"runStatus": "48", "runMode": "67", "highWarmEx": "1", "highCool": "0"}
+        self.assertEqual(split_ac_powerful_heat_command(status, True),
+                         {"buzzer": 65, "runStatus": 48, "highCool": 1})
+        self.assertEqual(split_ac_powerful_heat_command({**status, "highCool": 1}, False),
+                         {"buzzer": 65, "runStatus": 48, "highCool": 0})
+        for key, value in (("runStatus", 49), ("runMode", 66), ("highWarmEx", 0),
+                           ("highWarmEx", 255), ("highCool", 255), ("highCool", None)):
+            with self.subTest(key=key, value=value):
+                self.assertIsNone(split_ac_powerful_heat_command({**status, key: value}, True))
+                self.assertIsNone(split_ac_powerful_heat_command({**status, key: value}, False))
+        proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_AC_SPLIT_0900]
+        spec = next(s for s in proto["declarative_switches"] if s.unique_suffix == "powerful_heat")
+        self.assertEqual((spec.key, spec.capability_key), ("highCool", "highWarmEx"))
+
+    def test_split_ac_sleep_is_capability_gated_and_excluded_from_regular_bean(self):
+        proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_AC_SPLIT_0900]
+        spec = next(s for s in proto["declarative_switches"] if s.key == "sleep")
+        self.assertEqual(spec.capability_key, "sleepEx")
+        self.assertTrue(spec.require_present)
+        self.assertIn("sleep", proto["safe_control_keys"])
+        for key in ("sleep", "rd", "aidSleep"):
+            self.assertNotIn(key, proto["control_bean_keys"])
+
     def test_split_ac_0900_endpoints_and_inverted_power(self):
         proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_AC_SPLIT_0900]
         self.assertTrue(proto["get_url"].endswith("/ACDevGetStatusInfoAW"))

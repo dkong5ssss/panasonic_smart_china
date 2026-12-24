@@ -8,6 +8,7 @@ cloud session (``PanasonicAccountSession``).
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import logging
 import re
@@ -42,7 +43,7 @@ from .const import (
     protocols_for_category,
 )
 from .protocols.base import VERIFICATION_LIVE, VERIFICATION_PROTOCOL, VERIFICATION_EXPERIMENTAL
-from .protocols import double_laundry
+from .protocols import ac, double_laundry
 from .tls import psmartcloud_fingerprint
 
 _LOGGER = logging.getLogger(__name__)
@@ -95,6 +96,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             CONF_DEVICE_SUBTYPE, DEVICE_SUBTYPE_SMALL_ERV
         )
         self._dev_sub_type_id = device_config.get(CONF_DEV_SUB_TYPE_ID)
+        self._timer_lock = asyncio.Lock()
+        self._timer_status: int | None = None
         self._command_cache: dict[str, Any] = {}
         self._last_status_ok: datetime | None = None
         self._last_status_error: str | None = None
@@ -682,6 +685,107 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         """Set multiple protocol fields atomically in one SET command."""
         await self.async_send_command(dict(fields))
 
+    async def _timer_request(self, endpoint: str, params: dict | None = None, *, retry: bool = True) -> dict:
+        """Use the AirconCommon page's top-level device identity contract."""
+        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("Weekly timers require AirconCommon")
+        generation = self._account.generation
+        body = {"id": 100, "usrId": self._account.usr_id,
+                "deviceId": self._device_id, "token": self._token}
+        if params is not None:
+            body["params"] = params
+        async with async_timeout.timeout(10):
+            response = await self._get_clientsession().post(
+                f"https://app.psmartcloud.com/App/{endpoint}", json=body,
+                headers=self._get_headers(), ssl=psmartcloud_fingerprint())
+            response.raise_for_status()
+            result = await response.json()
+        if not isinstance(result, dict):
+            raise RuntimeError("Invalid timer response")
+        code = self._response_error_code(result)
+        if code in AUTH_ERROR_CODES and retry:
+            if await self._account.async_refresh_session(seen_generation=generation):
+                return await self._timer_request(endpoint, params, retry=False)
+        if (code and code != "0") or result.get("error"):
+            raise RuntimeError(f"Panasonic timer request failed (code {code or 'unknown'})")
+        return result
+
+    async def async_get_weekly_timers(self) -> list:
+        result = await self._timer_request("ACGetAirconTimerNewProtocol")
+        results = result.get("results")
+        if not isinstance(results, dict):
+            raise ValueError("Invalid weekly timer response")
+        return ac.validate_week_list(results.get("weekList"))
+
+    async def async_change_weekly_timers(self, mutate, *, require_enabled: bool = False) -> list:
+        """Serialize local writes and reject changed or unverifiable snapshots.
+
+        Other app clients are not covered by this lock. A cloud write between
+        the second read and SET can still be overwritten: no CAS is exposed.
+        """
+        async with self._timer_lock:
+            if require_enabled and await self.async_get_timer_status() != 1:
+                raise ValueError("Timer master switch is off; turn it on before creating an event")
+            original = await self.async_get_weekly_timers()
+            updated = deepcopy(original)
+            mutate(updated)
+            ac.validate_week_list(updated)
+            if original != await self.async_get_weekly_timers():
+                raise RuntimeError("Timer schedule changed concurrently; retry")
+            try:
+                await self._timer_request("ACSetAirconTimerNewProtocol", {"weekList": updated})
+                actual = await self.async_get_weekly_timers()
+            except Exception as err:
+                raise RuntimeError("Timer write may have applied; refresh before retrying") from err
+            if ac.canonical_week_list(actual) != ac.canonical_week_list(updated):
+                raise RuntimeError("Timer write could not be verified; refresh before retrying")
+            return actual
+
+    async def async_get_timer_status(self) -> int:
+        response = await self._timer_request("ACGetAirconFixTimeStatusInfo")
+        results = response.get("results")
+        value = results.get("fixTimeStatus") if isinstance(results, dict) else None
+        if type(value) is not int or value not in (0, 1):
+            self._timer_status = None
+            raise ValueError("Invalid timer master switch response")
+        self._timer_status = value
+        return value
+
+    async def async_set_timer_status(self, enabled: bool) -> None:
+        async with self._timer_lock:
+            await self.async_get_timer_status()
+            try:
+                await self._timer_request("ACSetAirconFixTimeStatusInfo", {"fixTimeStatus": int(enabled)})
+                if await self.async_get_timer_status() != int(enabled):
+                    raise RuntimeError("Timer master switch readback mismatch")
+            except Exception:
+                self._timer_status = None
+                raise
+
+    async def async_set_split_sleep(self, enabled: bool) -> None:
+        """Send sleep only after a fresh AirconCommon status read."""
+        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("Sleep action is only supported for AirconCommon")
+        status = await self._fetch_status()
+        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("AirconCommon protocol no longer active")
+        changes = ac.split_ac_sleep_command(status or {}, enabled)
+        if changes is None:
+            raise ValueError("Sleep requires a powered-on device with sleep capability and valid status")
+        await self.async_send_command(changes, _split_sleep_sparse=True)
+
+    async def async_set_split_powerful_heat(self, enabled: bool) -> None:
+        """Send a minimal experimental heat boost after a fresh status read."""
+        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("Powerful heat requires AirconCommon")
+        status = await self._fetch_status()
+        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("AirconCommon protocol no longer active")
+        changes = ac.split_ac_powerful_heat_command(status or {}, enabled)
+        if changes is None:
+            raise ValueError("Powerful heat requires running heat mode and valid capability and status")
+        await self.async_send_command(changes, _split_sleep_sparse=True)
+
     def _run_mode_changes(self, run_mode: int) -> dict:
         """Return the run-mode change plus any protocol-linked field changes."""
         changes = {"runM": run_mode}
@@ -1235,6 +1339,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         *,
         refresh: bool = True,
         _retried: bool = False,
+        _split_sleep_sparse: bool = False,
     ) -> None:
         """Send a control request using the active protocol's payload contract."""
         if not self._url_set:
@@ -1255,10 +1360,16 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         else:
             wire_changes = dict(changes)
 
+        if (self._device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900
+                and "sleep" in wire_changes and not _split_sleep_sparse):
+            raise ValueError("AirconCommon sleep requires its guarded sparse action")
+        if _split_sleep_sparse and self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("Sparse sleep command requires AirconCommon")
+        extra_sleep_keys = {"rd", "aidSleep"} if _split_sleep_sparse else set()
         allowed_changes = {
             key: value
             for key, value in wire_changes.items()
-            if key in self._safe_control_keys
+            if key in self._safe_control_keys or key in extra_sleep_keys
         }
         if wire_changes and not allowed_changes:
             _LOGGER.warning(
@@ -1268,7 +1379,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             )
             return
 
-        if self._sparse_control_payload:
+        if self._sparse_control_payload or _split_sleep_sparse:
             # Sparse single-field protocols (0840 humidifier, 0630 knob):
             # send ONLY the requested changed fields (plus identity if nested).
             current_params = dict(allowed_changes)
@@ -1279,7 +1390,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             params = {
                 key: current_params[key]
                 for key in current_params
-                if key in self._safe_control_keys
+                if key in self._safe_control_keys or key in extra_sleep_keys
                 or key in (CONF_DEVICE_ID, CONF_TOKEN, CONF_USR_ID)
             }
         else:
@@ -1374,7 +1485,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 )
                 if refreshed:
                     await self.async_send_command(
-                        internal_changes, refresh=refresh, _retried=True
+                        internal_changes, refresh=refresh, _retried=True,
+                        _split_sleep_sparse=_split_sleep_sparse,
                     )
                     return
             if error_code and error_code != "0":
@@ -1389,11 +1501,16 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         applied_internal_changes = {
             key: value
             for key, value in internal_changes.items()
-            if self._set_field_name_map.get(key, key) in self._safe_control_keys
+            if (self._set_field_name_map.get(key, key) in self._safe_control_keys
+                or self._set_field_name_map.get(key, key) in extra_sleep_keys)
         }
         if not hasattr(self, "_command_cache"):
             self._command_cache = {}
-        self._command_cache.update(applied_internal_changes)
+        if _split_sleep_sparse:
+            for key in applied_internal_changes:
+                self._command_cache.pop(key, None)
+        else:
+            self._command_cache.update(applied_internal_changes)
         optimistic_params = self._default_params.copy()
         optimistic_params.update(self._last_params)
         optimistic_params.update(applied_internal_changes)

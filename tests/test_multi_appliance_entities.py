@@ -86,6 +86,121 @@ class FakeEntry:
         return unsub
 
 
+class SplitSleepSwitchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_powerful_heat_sparse_status_guard_and_isolation(self):
+        status = {"runStatus": 48, "runMode": 67, "highWarmEx": 1, "highCool": 0}
+        coord = make_coordinator(const.DEVICE_SUBTYPE_AC_SPLIT_0900,
+                                 "AABBCCDDEEFF_0900_2", data=status)
+        added = []
+        await switch.async_setup_entry(SimpleNamespace(coordinators={coord.device_id: coord}),
+                                       FakeEntry(), added.extend)
+        entity = next(s for s in added if s.unique_id.endswith("_powerful_heat"))
+        self.assertTrue(entity.available)
+        self.assertFalse(entity.is_on)
+        coord._fetch_status = AsyncMock(side_effect=lambda: dict(status))
+        posted = []
+
+        class Response:
+            async def json(self):
+                return {"results": {}}
+
+        class Session:
+            async def post(self, url, json=None, headers=None, ssl=None):
+                posted.append((url, json))
+                return Response()
+
+        coord._command_cache.update({"highCool": 0, "setTemperature": 30})
+        with patch.object(coordinator_mod, "async_get_clientsession", lambda hass: Session()), \
+                patch.object(coordinator_mod.asyncio, "sleep", AsyncMock()):
+            await entity.async_turn_on()
+            self.assertTrue(posted[-1][0].endswith("/ACDevSetStatusNewProtocol"))
+            self.assertEqual(posted[-1][1]["params"],
+                             {"buzzer": 65, "runStatus": 48, "highCool": 1})
+            self.assertNotIn("highCool", coord._command_cache)
+            status["highCool"] = 1
+            await entity.async_turn_off()
+            self.assertEqual(posted[-1][1]["params"],
+                             {"buzzer": 65, "runStatus": 48, "highCool": 0})
+            status["runMode"] = 66
+            with self.assertRaises(ValueError):
+                await entity.async_turn_on()
+            self.assertEqual(len(posted), 2)
+
+    async def test_sleep_exact_payload_guard_and_normal_control(self):
+        status = {"runStatus": 48, "sleepEx": 1, "sleep": 0,
+                  "runMode": 67, "setTemperature": 30, "windSet": 65,
+                  "lamp": 0, "rd": 1, "aidSleep": 1}
+        coord = make_coordinator(const.DEVICE_SUBTYPE_AC_SPLIT_0900,
+                                 "AABBCCDDEEFF_0900_2", data=status)
+        added = []
+        await switch.async_setup_entry(SimpleNamespace(coordinators={coord.device_id: coord}),
+                                       FakeEntry(), added.extend)
+        entity = next(s for s in added if s.unique_id.endswith("_sleep"))
+        self.assertFalse(entity.is_on)
+        posted = []
+
+        class Response:
+            async def json(self):
+                return {"results": {}}
+
+        class Session:
+            async def post(self, url, json=None, headers=None, ssl=None):
+                posted.append((url, json))
+                return Response()
+
+        coord._fetch_status = AsyncMock(side_effect=lambda: dict(status))
+        # Previous regular writes must not overwrite the sleep action later.
+        coord._command_cache.update({"windSet": 55, "lamp": 0})
+        with patch.object(coordinator_mod, "async_get_clientsession", lambda hass: Session()), \
+                patch.object(coordinator_mod.asyncio, "sleep", AsyncMock()):
+            await entity.async_turn_on()
+            self.assertTrue(posted[-1][0].endswith("/ACDevSetStatusNewProtocol"))
+            self.assertEqual(set(posted[-1][1]), {"id", "usrId", "deviceId", "token", "params"})
+            self.assertEqual(posted[-1][1]["id"], 200)
+            self.assertEqual(posted[-1][1]["usrId"], "user-1")
+            self.assertEqual(posted[-1][1]["deviceId"], coord.device_id)
+            self.assertEqual(posted[-1][1]["params"], {
+                "buzzer": 65, "runStatus": 48, "highCool": 0, "sleep": 1,
+                "cool": 0, "lamp": 1, "windSet": 49, "rd": 0, "aidSleep": 0,
+            })
+            self.assertNotIn("windSet", coord._command_cache)
+            self.assertNotIn("lamp", coord._command_cache)
+            status["sleep"] = 1
+            await entity.async_turn_off()
+            self.assertEqual(posted[-1][1]["params"],
+                             {"buzzer": 65, "runStatus": 48, "sleep": 0})
+            before = len(posted)
+            with self.assertRaises(ValueError):
+                await coord.async_send_command({"sleep": 1})
+            self.assertEqual(len(posted), before)
+            status["runStatus"] = 49
+            with self.assertRaises(ValueError):
+                await entity.async_turn_on()
+            self.assertEqual(len(posted), before)
+            status["runStatus"] = 48
+            status["sleepEx"] = 0
+            with self.assertRaises(ValueError):
+                await entity.async_turn_on()
+            self.assertEqual(len(posted), before)
+            await coord.async_set_field("windSet", 50)
+            params = posted[-1][1]["params"]
+            self.assertEqual(params["windSet"], 50)
+            self.assertNotIn("sleep", params)
+            self.assertNotIn("rd", params)
+            self.assertNotIn("aidSleep", params)
+
+    async def test_sleep_capability_gate(self):
+        for capability in (None, 0, 1):
+            with self.subTest(capability=capability):
+                coord = make_coordinator(const.DEVICE_SUBTYPE_AC_SPLIT_0900,
+                    "AABBCCDDEEFF_0900_2", data={"sleepEx": capability, "sleep": 0})
+                added = []
+                await switch.async_setup_entry(SimpleNamespace(coordinators={coord.device_id: coord}),
+                                               FakeEntry(), added.extend)
+                self.assertEqual(any(s.unique_id.endswith("_sleep") for s in added),
+                                 capability == 1)
+
+
 class ClimatePlatformTests(unittest.IsolatedAsyncioTestCase):
     async def test_ducted_ac_0900_read_and_write(self):
         coord = make_coordinator(

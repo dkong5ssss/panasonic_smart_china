@@ -8,6 +8,9 @@ Sources:
 """
 from __future__ import annotations
 
+import json
+from copy import deepcopy
+
 from .base import (
     API_BASE,
     CATEGORY_AC,
@@ -20,6 +23,49 @@ from .base import (
 
 DEVICE_SUBTYPE_AC_DUCTED_0900 = "AC_DUCTED_0900"
 DEVICE_SUBTYPE_AC_SPLIT_0900 = "AC_SPLIT_0900"
+
+# Official page initializes timerSwitch to 0 and never mutates it; it uses
+# runStatus (48/49), not timerSwitch, for ON/OFF. Other values are opaque.
+TIMER_COPY_FIELDS = ("runMode", "setTemperature", "windSet", "orientationWindSet",
+                     "portraitWindSet", "nanoe", "nanoeX", "o2Set", "scene",
+                     "ervWind", "ervMode", "highCool", "elecHeat", "sceneDehumidify")
+
+
+def validate_week_list(weeks):
+    """Refuse malformed or ambiguous schedules without dropping any fields."""
+    if not isinstance(weeks, list):
+        raise ValueError("weekList is not a list")
+    seen = set()
+    for day in weeks:
+        if not isinstance(day, dict):
+            raise ValueError("Invalid weekday")
+        week = day.get("week")
+        if type(week) is not int or week not in range(1, 8) or week in seen:
+            raise ValueError("Invalid or duplicated weekday")
+        seen.add(week)
+        timers = day.get("timerList")
+        if not isinstance(timers, list):
+            raise ValueError("Invalid timerList")
+        minutes = set()
+        for timer in timers:
+            if not isinstance(timer, dict):
+                raise ValueError("Invalid timer")
+            minute = timer.get("startTime")
+            if type(minute) is not int or not 0 <= minute < 1440 or minute in minutes:
+                raise ValueError("Invalid or duplicated timer time")
+            minutes.add(minute)
+            if type(timer.get("runStatus")) is not int or timer["runStatus"] not in (48, 49):
+                raise ValueError("Unknown timer runStatus")
+    return weeks
+
+
+def canonical_week_list(weeks):
+    """Ignore ordering only; preserve and compare all fields and values."""
+    result = deepcopy(validate_week_list(weeks))
+    for day in result:
+        day["timerList"].sort(key=lambda timer: timer["startTime"])
+    result.sort(key=lambda day: day["week"])
+    return json.dumps(result, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 # Ducted AC (CZ-RD501DW2) safe keys for Read-Modify-Write on ACDevSetStatusInfoAW.
 AC_DUCTED_SAFE_CONTROL_KEYS = [
@@ -201,6 +247,43 @@ AC_SPLIT_SAFE_CONTROL_KEYS = [
     "spaceClean",
 ]
 
+# MorePage clickAbility(7/8) + app.648b9fc8.js constants. This action uses
+# ILLUMINATION.ON == 1 even though the legacy lamp switch uses the inverse.
+def split_ac_sleep_command(status: dict, enabled: bool) -> dict | None:
+    """Build the official AirconCommon sleep command, or refuse unsafe state."""
+    try:
+        if (int(status.get("runStatus")) != 48
+                or int(status.get("sleepEx")) != 1
+                or int(status.get("sleep")) not in (0, 1)):
+            return None
+    except (TypeError, ValueError):
+        return None
+    if not enabled:
+        return {"buzzer": 65, "runStatus": 48, "sleep": 0}
+    return {
+        "buzzer": 65, "runStatus": 48, "highCool": 0, "sleep": 1,
+        "cool": 0, "lamp": 1, "windSet": 49, "rd": 0, "aidSleep": 0,
+    }
+
+
+def split_ac_powerful_heat_command(status: dict, enabled: bool) -> dict | None:
+    """Experimental minimal variant of MorePage's shared highCool action.
+
+    Restrict to already-running heat: unlike the app we do not start the unit,
+    change temperature, enable electric heat, or guess other optional fields.
+    Whether this minimal command works on a given device needs live testing.
+    """
+    try:
+        if (int(status.get("runStatus")) != 48
+                or int(status.get("runMode")) != 67
+                or int(status.get("highWarmEx")) != 1
+                or int(status.get("highCool")) not in (0, 1)):
+            return None
+    except (TypeError, ValueError):
+        return None
+    return {"buzzer": 65, "runStatus": 48, "highCool": int(enabled)}
+
+
 AC_SPLIT_HVAC_TO_WIRE = {
     "auto": 65,
     "cool": 66,
@@ -284,9 +367,11 @@ AC_SPLIT_EXTRA_SELECTS = (
 )
 
 AC_SPLIT_SWITCHES = (
+    DeclarativeSwitchSpec("sleep", "睡眠", "sleep", icon="mdi:sleep", capability_key="sleepEx"),
     DeclarativeSwitchSpec("cleanSet", "自清洁", "clean_set", icon="mdi:broom", capability_key="cleanSetEx"),
     DeclarativeSwitchSpec("cool", "柔湿制冷", "moist_cool", icon="mdi:snowflake", capability_key="coolEx"),
     DeclarativeSwitchSpec("highCool", "强智冷", "powerful_cool", icon="mdi:snowflake-alert", capability_key="highCoolEx"),
+    DeclarativeSwitchSpec("highCool", "强智暖", "powerful_heat", icon="mdi:fire", capability_key="highWarmEx"),
     DeclarativeSwitchSpec("elecHeat", "辅热", "electric_heat", icon="mdi:heating-coil", capability_key="elecHeatEx"),
     DeclarativeSwitchSpec("lamp", "灯光", "lamp", icon="mdi:lightbulb", on_value=0, off_value=1, capability_key="lampEx"),
     DeclarativeSwitchSpec("uvc", "UVC 除菌", "uvc", icon="mdi:shield-sun", capability_key="uvcEx"),
@@ -337,7 +422,8 @@ AC_PROTOCOLS = {
         "control_params": {},
         "merge_current_status_for_control": True,
         "single_field_commands": False,
-        "safe_control_keys": AC_SPLIT_SAFE_CONTROL_KEYS,
+        "safe_control_keys": [*AC_SPLIT_SAFE_CONTROL_KEYS, "sleep"],
+        "control_bean_keys": AC_SPLIT_SAFE_CONTROL_KEYS,
         "preset_to_air_volume": {},
         "air_volume_to_preset": {},
         "air_volume_steps": [],

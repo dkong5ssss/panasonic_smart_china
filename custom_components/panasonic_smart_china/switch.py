@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import get_account
+from .protocols.ac import DEVICE_SUBTYPE_AC_SPLIT_0900
 
 _DEVICE_CLASS_MAP = {
     "outlet": SwitchDeviceClass.OUTLET,
@@ -52,6 +54,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
     def _add_entities() -> None:
         entities = []
         for coordinator in account.coordinators.values():
+            timer_key = (coordinator.device_id, "weekly_timer_enabled")
+            if (timer_key not in added
+                    and coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900):
+                added.add(timer_key)
+                entities.append(PanasonicTimerMasterSwitch(coordinator))
             holiday_key = (coordinator.device_id, "holiday")
             if holiday_key not in added and coordinator.supports_holiday_switch:
                 added.add(holiday_key)
@@ -71,6 +78,47 @@ async def async_setup_entry(hass, entry, async_add_entities):
             add_listener = getattr(coordinator, "async_add_listener", None)
             if add_listener is not None:
                 on_unload(add_listener(_add_entities))
+
+
+class PanasonicTimerMasterSwitch(SwitchEntity):
+    """Independent weekly timer master switch, read from its own endpoint."""
+
+    _attr_icon = "mdi:calendar-clock"
+    _attr_should_poll = True
+
+    def __init__(self, coordinator) -> None:
+        self.coordinator = coordinator
+        self._attr_name = f"{coordinator.device_name} 周定时总开关"
+        self._attr_unique_id = f"panasonic_{coordinator.device_id}_weekly_timer_enabled"
+        self._attr_device_info = coordinator.ha_device_info
+        self._attr_available = False
+        self._attr_is_on = None
+
+    async def async_update(self) -> None:
+        try:
+            self._attr_is_on = bool(await self.coordinator.async_get_timer_status())
+            self._attr_available = True
+        except Exception:
+            self._attr_available = False
+            self._attr_is_on = None
+
+    async def _set(self, enabled: bool) -> None:
+        try:
+            await self.coordinator.async_set_timer_status(enabled)
+        except Exception as err:
+            self._attr_available = False
+            self._attr_is_on = None
+            self.async_write_ha_state()
+            raise HomeAssistantError(str(err)) from err
+        self._attr_available = True
+        self._attr_is_on = enabled
+        self.async_write_ha_state()
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self._set(True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self._set(False)
 
 
 class PanasonicERVHolidaySwitch(CoordinatorEntity, SwitchEntity):
@@ -137,6 +185,14 @@ class PanasonicDeclarativeSwitch(CoordinatorEntity, SwitchEntity):
                     return False
             except (TypeError, ValueError):
                 return False
+        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.unique_suffix == "powerful_heat":
+            try:
+                return (int(self.coordinator.field_value("runStatus")) == 48
+                        and int(self.coordinator.field_value("runMode")) == 67
+                        and int(self.coordinator.field_value("highWarmEx")) == 1
+                        and int(self.coordinator.field_value("highCool")) in (0, 1))
+            except (TypeError, ValueError):
+                return False
         return True
 
     @property
@@ -157,7 +213,17 @@ class PanasonicDeclarativeSwitch(CoordinatorEntity, SwitchEntity):
         return None
 
     async def async_turn_on(self, **kwargs) -> None:
-        await self.coordinator.async_set_field(self._spec.key, self._spec.on_value)
+        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.unique_suffix == "powerful_heat":
+            await self.coordinator.async_set_split_powerful_heat(True)
+        elif self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.key == "sleep":
+            await self.coordinator.async_set_split_sleep(True)
+        else:
+            await self.coordinator.async_set_field(self._spec.key, self._spec.on_value)
 
     async def async_turn_off(self, **kwargs) -> None:
-        await self.coordinator.async_set_field(self._spec.key, self._spec.off_value)
+        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.unique_suffix == "powerful_heat":
+            await self.coordinator.async_set_split_powerful_heat(False)
+        elif self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.key == "sleep":
+            await self.coordinator.async_set_split_sleep(False)
+        else:
+            await self.coordinator.async_set_field(self._spec.key, self._spec.off_value)

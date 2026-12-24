@@ -42,9 +42,10 @@
     "step": {
       "init": {
         "title": "本账号下的松下智能家电",
-        "description": "选择要由 Home Assistant 管理的松下智能家电。取消勾选的设备会从本集成中移除。",
+        "description": "选择要管理的设备。可选填本账号所有空调共用的外部温度传感器，留空禁用回退；取消勾选的设备会被移除。",
         "data": {
-          "devices": "设备列表"
+          "devices": "设备列表",
+          "external_temperature_sensor": "外部备用温度传感器（实体 ID）"
         }
       }
     },

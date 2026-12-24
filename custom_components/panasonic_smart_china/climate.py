@@ -15,8 +15,14 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
+import math
+
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.core import callback
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+CONF_EXTERNAL_TEMPERATURE_SENSOR = "external_temperature_sensor"
 
 from . import get_account
 
@@ -34,7 +40,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     """Set up Panasonic Smart China climate entities for category 0900 AC units."""
     account = get_account(hass, entry)
     entities = [
-        PanasonicClimateEntity(coordinator)
+        PanasonicClimateEntity(coordinator, getattr(entry, "options", {}).get(CONF_EXTERNAL_TEMPERATURE_SENSOR))
         for coordinator in account.coordinators.values()
         if coordinator.climate_spec is not None
     ]
@@ -48,8 +54,9 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _enable_turn_on_off_backwards_compatibility = False
 
-    def __init__(self, coordinator) -> None:
+    def __init__(self, coordinator, external_temperature_sensor=None) -> None:
         super().__init__(coordinator)
+        self._external_temperature_sensor = external_temperature_sensor
         spec = coordinator.climate_spec
         self._spec = spec
         self._attr_name = coordinator.device_name
@@ -110,6 +117,34 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
     def available(self) -> bool:
         return self.coordinator.last_update_success
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if self._external_temperature_sensor:
+            self.async_on_remove(async_track_state_change_event(
+                self.hass, [self._external_temperature_sensor], self._external_changed
+            ))
+
+    @callback
+    def _external_changed(self, event) -> None:
+        self.async_write_ha_state()
+
+    def _external_temperature(self) -> float | None:
+        if not self._external_temperature_sensor or not self.hass:
+            return None
+        state = self.hass.states.get(self._external_temperature_sensor)
+        if state is None:
+            return None
+        try:
+            value = float(state.state)
+        except (TypeError, ValueError):
+            return None
+        unit = state.attributes.get("unit_of_measurement")
+        if unit == UnitOfTemperature.FAHRENHEIT:
+            value = (value - 32) * 5 / 9
+        elif unit != UnitOfTemperature.CELSIUS:
+            return None
+        return round(value, 1) if math.isfinite(value) else None
+
     @property
     def current_temperature(self) -> float | None:
         for key in self._spec.current_temp_keys:
@@ -117,7 +152,7 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
             if val is None or val in (127, 128, 255, 65535):
                 continue
             return round(val / self._spec.temp_scale, 1)
-        return None
+        return self._external_temperature()
 
     @property
     def target_temperature(self) -> float | None:
