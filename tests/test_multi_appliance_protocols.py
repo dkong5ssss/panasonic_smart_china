@@ -151,6 +151,33 @@ class MultiApplianceProtocolTests(unittest.TestCase):
         self.assertFalse(proto["set_identity_top_level"])
         self.assertNotIn("tH1", proto["safe_control_keys"])
 
+    def test_split_ac_sleep_official_sparse_commands_and_guard(self):
+        from custom_components.panasonic_smart_china.protocols.ac import split_ac_sleep_command
+
+        on = {"runStatus": 48, "sleep": 0, "sleepEx": 1}
+        self.assertEqual(split_ac_sleep_command(on, True), {
+            "buzzer": 65, "runStatus": 48, "highCool": 0, "sleep": 1,
+            "cool": 0, "lamp": 1, "windSet": 49, "rd": 0, "aidSleep": 0,
+        })
+        self.assertEqual(split_ac_sleep_command({**on, "sleep": 1}, False), {
+            "buzzer": 65, "runStatus": 48, "sleep": 0,
+        })
+        for status in ({**on, "runStatus": 49}, {**on, "runStatus": None},
+                       {**on, "sleepEx": 0}, {**on, "sleepEx": None},
+                       {**on, "sleep": 255}):
+            with self.subTest(status=status):
+                self.assertIsNone(split_ac_sleep_command(status, True))
+                self.assertIsNone(split_ac_sleep_command(status, False))
+
+    def test_split_ac_sleep_is_capability_gated_and_excluded_from_regular_bean(self):
+        proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_AC_SPLIT_0900]
+        spec = next(s for s in proto["declarative_switches"] if s.key == "sleep")
+        self.assertEqual(spec.capability_key, "sleepEx")
+        self.assertTrue(spec.require_present)
+        self.assertIn("sleep", proto["safe_control_keys"])
+        for key in ("sleep", "rd", "aidSleep"):
+            self.assertNotIn(key, proto["control_bean_keys"])
+
     def test_split_ac_0900_endpoints_and_inverted_power(self):
         proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_AC_SPLIT_0900]
         self.assertTrue(proto["get_url"].endswith("/ACDevGetStatusInfoAW"))

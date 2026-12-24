@@ -5,6 +5,7 @@ from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import get_account
+from .protocols.ac import DEVICE_SUBTYPE_AC_SPLIT_0900
 
 _DEVICE_CLASS_MAP = {
     "outlet": SwitchDeviceClass.OUTLET,
@@ -157,7 +158,13 @@ class PanasonicDeclarativeSwitch(CoordinatorEntity, SwitchEntity):
         return None
 
     async def async_turn_on(self, **kwargs) -> None:
-        await self.coordinator.async_set_field(self._spec.key, self._spec.on_value)
+        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.key == "sleep":
+            await self.coordinator.async_set_split_sleep(True)
+        else:
+            await self.coordinator.async_set_field(self._spec.key, self._spec.on_value)
 
     async def async_turn_off(self, **kwargs) -> None:
-        await self.coordinator.async_set_field(self._spec.key, self._spec.off_value)
+        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.key == "sleep":
+            await self.coordinator.async_set_split_sleep(False)
+        else:
+            await self.coordinator.async_set_field(self._spec.key, self._spec.off_value)

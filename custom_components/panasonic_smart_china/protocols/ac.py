@@ -201,6 +201,25 @@ AC_SPLIT_SAFE_CONTROL_KEYS = [
     "spaceClean",
 ]
 
+# MorePage clickAbility(7/8) + app.648b9fc8.js constants. This action uses
+# ILLUMINATION.ON == 1 even though the legacy lamp switch uses the inverse.
+def split_ac_sleep_command(status: dict, enabled: bool) -> dict | None:
+    """Build the official AirconCommon sleep command, or refuse unsafe state."""
+    try:
+        if (int(status.get("runStatus")) != 48
+                or int(status.get("sleepEx")) != 1
+                or int(status.get("sleep")) not in (0, 1)):
+            return None
+    except (TypeError, ValueError):
+        return None
+    if not enabled:
+        return {"buzzer": 65, "runStatus": 48, "sleep": 0}
+    return {
+        "buzzer": 65, "runStatus": 48, "highCool": 0, "sleep": 1,
+        "cool": 0, "lamp": 1, "windSet": 49, "rd": 0, "aidSleep": 0,
+    }
+
+
 AC_SPLIT_HVAC_TO_WIRE = {
     "auto": 65,
     "cool": 66,
@@ -284,6 +303,7 @@ AC_SPLIT_EXTRA_SELECTS = (
 )
 
 AC_SPLIT_SWITCHES = (
+    DeclarativeSwitchSpec("sleep", "睡眠", "sleep", icon="mdi:sleep", capability_key="sleepEx"),
     DeclarativeSwitchSpec("cleanSet", "自清洁", "clean_set", icon="mdi:broom", capability_key="cleanSetEx"),
     DeclarativeSwitchSpec("cool", "柔湿制冷", "moist_cool", icon="mdi:snowflake", capability_key="coolEx"),
     DeclarativeSwitchSpec("highCool", "强智冷", "powerful_cool", icon="mdi:snowflake-alert", capability_key="highCoolEx"),
@@ -337,7 +357,8 @@ AC_PROTOCOLS = {
         "control_params": {},
         "merge_current_status_for_control": True,
         "single_field_commands": False,
-        "safe_control_keys": AC_SPLIT_SAFE_CONTROL_KEYS,
+        "safe_control_keys": [*AC_SPLIT_SAFE_CONTROL_KEYS, "sleep"],
+        "control_bean_keys": AC_SPLIT_SAFE_CONTROL_KEYS,
         "preset_to_air_volume": {},
         "air_volume_to_preset": {},
         "air_volume_steps": [],

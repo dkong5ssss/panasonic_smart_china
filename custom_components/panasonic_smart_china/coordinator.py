@@ -42,7 +42,7 @@ from .const import (
     protocols_for_category,
 )
 from .protocols.base import VERIFICATION_LIVE, VERIFICATION_PROTOCOL, VERIFICATION_EXPERIMENTAL
-from .protocols import double_laundry
+from .protocols import ac, double_laundry
 from .tls import psmartcloud_fingerprint
 
 _LOGGER = logging.getLogger(__name__)
@@ -682,6 +682,18 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         """Set multiple protocol fields atomically in one SET command."""
         await self.async_send_command(dict(fields))
 
+    async def async_set_split_sleep(self, enabled: bool) -> None:
+        """Send sleep only after a fresh AirconCommon status read."""
+        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("Sleep action is only supported for AirconCommon")
+        status = await self._fetch_status()
+        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("AirconCommon protocol no longer active")
+        changes = ac.split_ac_sleep_command(status or {}, enabled)
+        if changes is None:
+            raise ValueError("Sleep requires a powered-on device with sleep capability and valid status")
+        await self.async_send_command(changes, _split_sleep_sparse=True)
+
     def _run_mode_changes(self, run_mode: int) -> dict:
         """Return the run-mode change plus any protocol-linked field changes."""
         changes = {"runM": run_mode}
@@ -1235,6 +1247,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         *,
         refresh: bool = True,
         _retried: bool = False,
+        _split_sleep_sparse: bool = False,
     ) -> None:
         """Send a control request using the active protocol's payload contract."""
         if not self._url_set:
@@ -1255,10 +1268,16 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         else:
             wire_changes = dict(changes)
 
+        if (self._device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900
+                and "sleep" in wire_changes and not _split_sleep_sparse):
+            raise ValueError("AirconCommon sleep requires its guarded sparse action")
+        if _split_sleep_sparse and self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("Sparse sleep command requires AirconCommon")
+        extra_sleep_keys = {"rd", "aidSleep"} if _split_sleep_sparse else set()
         allowed_changes = {
             key: value
             for key, value in wire_changes.items()
-            if key in self._safe_control_keys
+            if key in self._safe_control_keys or key in extra_sleep_keys
         }
         if wire_changes and not allowed_changes:
             _LOGGER.warning(
@@ -1268,7 +1287,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             )
             return
 
-        if self._sparse_control_payload:
+        if self._sparse_control_payload or _split_sleep_sparse:
             # Sparse single-field protocols (0840 humidifier, 0630 knob):
             # send ONLY the requested changed fields (plus identity if nested).
             current_params = dict(allowed_changes)
@@ -1279,7 +1298,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             params = {
                 key: current_params[key]
                 for key in current_params
-                if key in self._safe_control_keys
+                if key in self._safe_control_keys or key in extra_sleep_keys
                 or key in (CONF_DEVICE_ID, CONF_TOKEN, CONF_USR_ID)
             }
         else:
@@ -1374,7 +1393,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 )
                 if refreshed:
                     await self.async_send_command(
-                        internal_changes, refresh=refresh, _retried=True
+                        internal_changes, refresh=refresh, _retried=True,
+                        _split_sleep_sparse=_split_sleep_sparse,
                     )
                     return
             if error_code and error_code != "0":
@@ -1389,11 +1409,16 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         applied_internal_changes = {
             key: value
             for key, value in internal_changes.items()
-            if self._set_field_name_map.get(key, key) in self._safe_control_keys
+            if (self._set_field_name_map.get(key, key) in self._safe_control_keys
+                or self._set_field_name_map.get(key, key) in extra_sleep_keys)
         }
         if not hasattr(self, "_command_cache"):
             self._command_cache = {}
-        self._command_cache.update(applied_internal_changes)
+        if _split_sleep_sparse:
+            for key in applied_internal_changes:
+                self._command_cache.pop(key, None)
+        else:
+            self._command_cache.update(applied_internal_changes)
         optimistic_params = self._default_params.copy()
         optimistic_params.update(self._last_params)
         optimistic_params.update(applied_internal_changes)
