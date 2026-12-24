@@ -44,8 +44,8 @@ DEVICE_SUBTYPE_CABINET = "CABINET"
 # status reads worked, every SET returned a todoId but the unit ignored it.
 DEVICE_SUBTYPE_ERV = "ERV"
 # AUTO = device not matched by devSubTypeId or statusAll signature at config
-# time; the runtime probe loop in the coordinator will converge on a real
-# protocol on the first fetch and persist it back to the config entry.
+# time; the coordinator probes for a suitable protocol at runtime and may
+# persist a detected subtype to the config entry.
 DEVICE_SUBTYPE_AUTO = "AUTO"
 
 PRESET_LOW = "low"
@@ -562,9 +562,8 @@ DEFAULT_DEHUMID_MID_ERV_PARAMS = {
     "runM": 54,
 }
 
-# LD5C (FY-25ZDP1C) control state is reported by the device-list statusAll
-# payload under runningStatus/runningMode/airVolume; sensors come from the
-# MidERV endpoint. DEFAULT_LD5C_PARAMS uses the internal (mapped) names.
+# LD5C (FY-25ZDP1C) control state comes from the live Info GET, while sensors
+# come from the MidERV endpoint. DEFAULT_LD5C_PARAMS uses internal names.
 DEFAULT_LD5C_PARAMS = {
     "runSta": 0,
     "runM": 255,
@@ -1267,7 +1266,7 @@ ERV_PROTOCOLS = {
         "status_ui_version": 4.0,
         "set_request_id": 1,
         # Only for devices whose cloud devSubTypeId is smallErvSec, and for
-        # those it is the only protocol probed (see erv._pinned_subtype).
+        # those it is the only protocol probed (see coordinator._pinned_subtype).
         "dev_sub_type_prefixes": ("SMALLERVSEC",),
         "pin_by_dev_sub_type": True,
     },
