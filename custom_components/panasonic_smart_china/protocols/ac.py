@@ -220,6 +220,24 @@ def split_ac_sleep_command(status: dict, enabled: bool) -> dict | None:
     }
 
 
+def split_ac_powerful_heat_command(status: dict, enabled: bool) -> dict | None:
+    """Experimental minimal variant of MorePage's shared highCool action.
+
+    Restrict to already-running heat: unlike the app we do not start the unit,
+    change temperature, enable electric heat, or guess other optional fields.
+    Whether this minimal command works on a given device needs live testing.
+    """
+    try:
+        if (int(status.get("runStatus")) != 48
+                or int(status.get("runMode")) != 67
+                or int(status.get("highWarmEx")) != 1
+                or int(status.get("highCool")) not in (0, 1)):
+            return None
+    except (TypeError, ValueError):
+        return None
+    return {"buzzer": 65, "runStatus": 48, "highCool": int(enabled)}
+
+
 AC_SPLIT_HVAC_TO_WIRE = {
     "auto": 65,
     "cool": 66,
@@ -307,6 +325,7 @@ AC_SPLIT_SWITCHES = (
     DeclarativeSwitchSpec("cleanSet", "自清洁", "clean_set", icon="mdi:broom", capability_key="cleanSetEx"),
     DeclarativeSwitchSpec("cool", "柔湿制冷", "moist_cool", icon="mdi:snowflake", capability_key="coolEx"),
     DeclarativeSwitchSpec("highCool", "强智冷", "powerful_cool", icon="mdi:snowflake-alert", capability_key="highCoolEx"),
+    DeclarativeSwitchSpec("highCool", "强智暖", "powerful_heat", icon="mdi:fire", capability_key="highWarmEx"),
     DeclarativeSwitchSpec("elecHeat", "辅热", "electric_heat", icon="mdi:heating-coil", capability_key="elecHeatEx"),
     DeclarativeSwitchSpec("lamp", "灯光", "lamp", icon="mdi:lightbulb", on_value=0, off_value=1, capability_key="lampEx"),
     DeclarativeSwitchSpec("uvc", "UVC 除菌", "uvc", icon="mdi:shield-sun", capability_key="uvcEx"),

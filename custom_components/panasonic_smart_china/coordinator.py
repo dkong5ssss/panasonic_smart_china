@@ -694,6 +694,18 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             raise ValueError("Sleep requires a powered-on device with sleep capability and valid status")
         await self.async_send_command(changes, _split_sleep_sparse=True)
 
+    async def async_set_split_powerful_heat(self, enabled: bool) -> None:
+        """Send a minimal experimental heat boost after a fresh status read."""
+        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("Powerful heat requires AirconCommon")
+        status = await self._fetch_status()
+        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("AirconCommon protocol no longer active")
+        changes = ac.split_ac_powerful_heat_command(status or {}, enabled)
+        if changes is None:
+            raise ValueError("Powerful heat requires running heat mode and valid capability and status")
+        await self.async_send_command(changes, _split_sleep_sparse=True)
+
     def _run_mode_changes(self, run_mode: int) -> dict:
         """Return the run-mode change plus any protocol-linked field changes."""
         changes = {"runM": run_mode}

@@ -87,6 +87,45 @@ class FakeEntry:
 
 
 class SplitSleepSwitchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_powerful_heat_sparse_status_guard_and_isolation(self):
+        status = {"runStatus": 48, "runMode": 67, "highWarmEx": 1, "highCool": 0}
+        coord = make_coordinator(const.DEVICE_SUBTYPE_AC_SPLIT_0900,
+                                 "AABBCCDDEEFF_0900_2", data=status)
+        added = []
+        await switch.async_setup_entry(SimpleNamespace(coordinators={coord.device_id: coord}),
+                                       FakeEntry(), added.extend)
+        entity = next(s for s in added if s.unique_id.endswith("_powerful_heat"))
+        self.assertTrue(entity.available)
+        self.assertFalse(entity.is_on)
+        coord._fetch_status = AsyncMock(side_effect=lambda: dict(status))
+        posted = []
+
+        class Response:
+            async def json(self):
+                return {"results": {}}
+
+        class Session:
+            async def post(self, url, json=None, headers=None, ssl=None):
+                posted.append((url, json))
+                return Response()
+
+        coord._command_cache.update({"highCool": 0, "setTemperature": 30})
+        with patch.object(coordinator_mod, "async_get_clientsession", lambda hass: Session()), \
+                patch.object(coordinator_mod.asyncio, "sleep", AsyncMock()):
+            await entity.async_turn_on()
+            self.assertTrue(posted[-1][0].endswith("/ACDevSetStatusNewProtocol"))
+            self.assertEqual(posted[-1][1]["params"],
+                             {"buzzer": 65, "runStatus": 48, "highCool": 1})
+            self.assertNotIn("highCool", coord._command_cache)
+            status["highCool"] = 1
+            await entity.async_turn_off()
+            self.assertEqual(posted[-1][1]["params"],
+                             {"buzzer": 65, "runStatus": 48, "highCool": 0})
+            status["runMode"] = 66
+            with self.assertRaises(ValueError):
+                await entity.async_turn_on()
+            self.assertEqual(len(posted), 2)
+
     async def test_sleep_exact_payload_guard_and_normal_control(self):
         status = {"runStatus": 48, "sleepEx": 1, "sleep": 0,
                   "runMode": 67, "setTemperature": 30, "windSet": 65,

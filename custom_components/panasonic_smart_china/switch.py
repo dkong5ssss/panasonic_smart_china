@@ -138,6 +138,14 @@ class PanasonicDeclarativeSwitch(CoordinatorEntity, SwitchEntity):
                     return False
             except (TypeError, ValueError):
                 return False
+        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.unique_suffix == "powerful_heat":
+            try:
+                return (int(self.coordinator.field_value("runStatus")) == 48
+                        and int(self.coordinator.field_value("runMode")) == 67
+                        and int(self.coordinator.field_value("highWarmEx")) == 1
+                        and int(self.coordinator.field_value("highCool")) in (0, 1))
+            except (TypeError, ValueError):
+                return False
         return True
 
     @property
@@ -158,13 +166,17 @@ class PanasonicDeclarativeSwitch(CoordinatorEntity, SwitchEntity):
         return None
 
     async def async_turn_on(self, **kwargs) -> None:
-        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.key == "sleep":
+        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.unique_suffix == "powerful_heat":
+            await self.coordinator.async_set_split_powerful_heat(True)
+        elif self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.key == "sleep":
             await self.coordinator.async_set_split_sleep(True)
         else:
             await self.coordinator.async_set_field(self._spec.key, self._spec.on_value)
 
     async def async_turn_off(self, **kwargs) -> None:
-        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.key == "sleep":
+        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.unique_suffix == "powerful_heat":
+            await self.coordinator.async_set_split_powerful_heat(False)
+        elif self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.key == "sleep":
             await self.coordinator.async_set_split_sleep(False)
         else:
             await self.coordinator.async_set_field(self._spec.key, self._spec.off_value)
