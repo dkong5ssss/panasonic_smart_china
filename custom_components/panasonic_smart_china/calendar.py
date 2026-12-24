@@ -43,10 +43,12 @@ def _find(weeks, uid):
 
 
 def _event_args(event):
-    allowed = {"summary", "dtstart", "dtend", "description", "rrule"}
+    allowed = {"summary", "dtstart", "dtend", "description", "rrule", "location"}
     unknown = set(event) - allowed
     if unknown:
         raise ValueError(f"Unsupported calendar fields: {', '.join(sorted(unknown))}")
+    if event.get("location"):
+        raise ValueError("Location is not supported for weekly timers")
     start = event.get("dtstart")
     end = event.get("dtend")
     if not isinstance(start, datetime) or start.tzinfo is None:
@@ -175,9 +177,9 @@ class PanasonicWeeklyCalendar(CalendarEntity):
         except Exception as err:
             raise HomeAssistantError(f"Unable to read weekly timers: {err}") from err
 
-    async def _change(self, mutate):
+    async def _change(self, mutate, *, require_enabled=False):
         try:
-            await self.coordinator.async_change_weekly_timers(mutate)
+            await self.coordinator.async_change_weekly_timers(mutate, require_enabled=require_enabled)
             await self.async_update()
             self.async_write_ha_state()
         except Exception as err:
@@ -196,10 +198,10 @@ class PanasonicWeeklyCalendar(CalendarEntity):
             raise HomeAssistantError(f"Invalid weekly timer: {err}") from err
         def mutate(weeks):
             _destination(weeks, week, minute)["timerList"].append(deepcopy(timer))
-        await self._change(mutate)
+        await self._change(mutate, require_enabled=True)
 
     async def async_update_event(self, uid, event, recurrence_id=None, recurrence_range=None):
-        if recurrence_id is not None or recurrence_range is not None:
+        if recurrence_id or recurrence_range:
             raise HomeAssistantError("A single occurrence cannot be changed; edit the whole weekly series")
         try:
             week, minute, summary, settings = _event_args(event)
@@ -217,7 +219,7 @@ class PanasonicWeeklyCalendar(CalendarEntity):
         await self._change(mutate)
 
     async def async_delete_event(self, uid, recurrence_id=None, recurrence_range=None):
-        if recurrence_id is not None or recurrence_range is not None:
+        if recurrence_id or recurrence_range:
             raise HomeAssistantError("A single occurrence cannot be deleted; delete the whole weekly series")
         def mutate(weeks):
             day, timer = _find(weeks, uid)

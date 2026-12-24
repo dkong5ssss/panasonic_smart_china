@@ -96,11 +96,14 @@ class FakeCoordinator:
     def __init__(self):
         self.weeks = weeks()
         self._fetch_status = AsyncMock(return_value={"runMode": 66, "setTemperature": 50, "windSet": 65})
+        self.async_get_timer_status = AsyncMock(return_value=1)
 
     async def async_get_weekly_timers(self):
         return deepcopy(self.weeks)
 
-    async def async_change_weekly_timers(self, mutate):
+    async def async_change_weekly_timers(self, mutate, *, require_enabled=False):
+        if require_enabled and await self.async_get_timer_status() != 1:
+            raise ValueError("Timer master switch is off; turn it on before creating an event")
         new = deepcopy(self.weeks)
         mutate(new)
         ac.validate_week_list(new)
@@ -151,6 +154,36 @@ class CalendarTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HAError):
             await self.entity.async_delete_event(calendar._uid(1, before[0]["timerList"][0]), recurrence_id="20260105")
         self.assertEqual(self.c.weeks, before)
+
+    async def test_location_empty_accepted_and_nonempty_rejected(self):
+        for location in (None, ""):
+            await self.entity.async_create_event(**{**args(hour=8 if location is None else 9), "location": location, "rrule": ""})
+        uid = calendar._uid(1, self.c.weeks[0]["timerList"][0])
+        await self.entity.async_update_event(uid, {**args(hour=10), "location": ""})
+        before = deepcopy(self.c.weeks)
+        with self.assertRaisesRegex(HAError, "[Ll]ocation.*not supported"):
+            await self.entity.async_create_event(**{**args(hour=11), "location": "home"})
+        uid = calendar._uid(1, self.c.weeks[0]["timerList"][-1])
+        with self.assertRaisesRegex(HAError, "[Ll]ocation.*not supported"):
+            await self.entity.async_update_event(uid, {**args(hour=11), "location": "home"})
+        self.assertEqual(self.c.weeks, before)
+
+    async def test_create_rejects_disabled_or_unreadable_master(self):
+        for value in (0, RuntimeError("offline")):
+            self.c.async_get_timer_status = AsyncMock(side_effect=value if isinstance(value, Exception) else None,
+                                                       return_value=value)
+            before = deepcopy(self.c.weeks)
+            with self.assertRaises(HAError) as ctx:
+                await self.entity.async_create_event(**args())
+            self.assertRegex(str(ctx.exception), "master|offline")
+            self.assertEqual(self.c.weeks, before)
+
+    async def test_empty_recurrence_range_allows_whole_series_edit_and_delete(self):
+        uid = calendar._uid(1, self.c.weeks[0]["timerList"][0])
+        await self.entity.async_update_event(uid, args(hour=10), recurrence_range="")
+        uid = calendar._uid(1, self.c.weeks[0]["timerList"][-1])
+        await self.entity.async_delete_event(uid, recurrence_range="")
+        self.assertEqual(self.c.weeks[0]["timerList"], [])
 
     async def test_unknown_changes_refused(self):
         uid = calendar._uid(1, self.c.weeks[0]["timerList"][0])
@@ -266,6 +299,18 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(order, ["get", "get", "set", "get", "get", "get", "set", "get"])
         self.assertEqual(cloud[0]["timerList"][0]["windSet"], 50)
         self.assertEqual(cloud[1]["timerList"][0]["windSet"], 51)
+
+    async def test_create_guard_reads_master_inside_write_lock(self):
+        self.c._timer_request = AsyncMock(return_value={"results": {"fixTimeStatus": 0}})
+        self.c.async_get_weekly_timers = AsyncMock(return_value=weeks())
+        with self.assertRaisesRegex(ValueError, "master switch.*off"):
+            await self.c.async_change_weekly_timers(lambda data: None, require_enabled=True)
+        self.c._timer_request.assert_awaited_once_with("ACGetAirconFixTimeStatusInfo")
+        self.c.async_get_weekly_timers.assert_not_awaited()
+        self.c._timer_request = AsyncMock(side_effect=RuntimeError("offline"))
+        with self.assertRaisesRegex(RuntimeError, "offline"):
+            await self.c.async_change_weekly_timers(lambda data: None, require_enabled=True)
+        self.c.async_get_weekly_timers.assert_not_awaited()
 
     async def test_master_switch_read_write_and_mismatch(self):
         self.c._timer_request = AsyncMock(side_effect=[{"results": {"fixTimeStatus": 0}}, {}, {"results": {"fixTimeStatus": 1}}])

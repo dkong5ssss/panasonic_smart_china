@@ -717,13 +717,15 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             raise ValueError("Invalid weekly timer response")
         return ac.validate_week_list(results.get("weekList"))
 
-    async def async_change_weekly_timers(self, mutate) -> list:
+    async def async_change_weekly_timers(self, mutate, *, require_enabled: bool = False) -> list:
         """Serialize local writes and reject changed or unverifiable snapshots.
 
         Other app clients are not covered by this lock. A cloud write between
         the second read and SET can still be overwritten: no CAS is exposed.
         """
         async with self._timer_lock:
+            if require_enabled and await self.async_get_timer_status() != 1:
+                raise ValueError("Timer master switch is off; turn it on before creating an event")
             original = await self.async_get_weekly_timers()
             updated = deepcopy(original)
             mutate(updated)
