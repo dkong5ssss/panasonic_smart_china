@@ -40,6 +40,7 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+CONF_EXTERNAL_TEMPERATURE_SENSOR = "external_temperature_sensor"
 
 HEX_128_RE = re.compile(r"^[0-9a-fA-F]{128}$")
 
@@ -443,7 +444,13 @@ class PanasonicOptionsFlow(PanasonicDiscoveryMixin, config_entries.OptionsFlow):
                     new_data[CONF_DEVICES] = records
                     self.hass.config_entries.async_update_entry(entry, data=new_data)
                     await self.hass.config_entries.async_reload(entry.entry_id)
-                    return self.async_create_entry(title="", data={})
+                    options = dict(entry.options)
+                    sensor = user_input.get(CONF_EXTERNAL_TEMPERATURE_SENSOR)
+                    if sensor:
+                        options[CONF_EXTERNAL_TEMPERATURE_SENSOR] = sensor
+                    else:
+                        options.pop(CONF_EXTERNAL_TEMPERATURE_SENSOR, None)
+                    return self.async_create_entry(title="", data=options)
 
         if errors.get("base") == "cannot_connect":
             return self.async_show_form(
@@ -459,6 +466,10 @@ class PanasonicOptionsFlow(PanasonicDiscoveryMixin, config_entries.OptionsFlow):
                     vol.Required(CONF_DEVICES, default=default_ids): cv.multi_select(
                         labels
                     ),
+                    vol.Optional(
+                        CONF_EXTERNAL_TEMPERATURE_SENSOR,
+                        default=entry.options.get(CONF_EXTERNAL_TEMPERATURE_SENSOR, ""),
+                    ): vol.Any("", vol.All(cv.entity_id, vol.Match(r"^sensor\."))),
                 }
             ),
             errors=errors,

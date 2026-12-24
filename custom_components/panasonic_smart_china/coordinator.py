@@ -8,6 +8,7 @@ cloud session (``PanasonicAccountSession``).
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import logging
 import re
@@ -95,6 +96,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             CONF_DEVICE_SUBTYPE, DEVICE_SUBTYPE_SMALL_ERV
         )
         self._dev_sub_type_id = device_config.get(CONF_DEV_SUB_TYPE_ID)
+        self._timer_lock = asyncio.Lock()
+        self._timer_status: int | None = None
         self._command_cache: dict[str, Any] = {}
         self._last_status_ok: datetime | None = None
         self._last_status_error: str | None = None
@@ -681,6 +684,81 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
     async def async_set_fields(self, fields: dict[str, Any]) -> None:
         """Set multiple protocol fields atomically in one SET command."""
         await self.async_send_command(dict(fields))
+
+    async def _timer_request(self, endpoint: str, params: dict | None = None, *, retry: bool = True) -> dict:
+        """Use the AirconCommon page's top-level device identity contract."""
+        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("Weekly timers require AirconCommon")
+        generation = self._account.generation
+        body = {"id": 100, "usrId": self._account.usr_id,
+                "deviceId": self._device_id, "token": self._token}
+        if params is not None:
+            body["params"] = params
+        async with async_timeout.timeout(10):
+            response = await self._get_clientsession().post(
+                f"https://app.psmartcloud.com/App/{endpoint}", json=body,
+                headers=self._get_headers(), ssl=psmartcloud_fingerprint())
+            response.raise_for_status()
+            result = await response.json()
+        if not isinstance(result, dict):
+            raise RuntimeError("Invalid timer response")
+        code = self._response_error_code(result)
+        if code in AUTH_ERROR_CODES and retry:
+            if await self._account.async_refresh_session(seen_generation=generation):
+                return await self._timer_request(endpoint, params, retry=False)
+        if (code and code != "0") or result.get("error"):
+            raise RuntimeError(f"Panasonic timer request failed (code {code or 'unknown'})")
+        return result
+
+    async def async_get_weekly_timers(self) -> list:
+        result = await self._timer_request("ACGetAirconTimerNewProtocol")
+        results = result.get("results")
+        if not isinstance(results, dict):
+            raise ValueError("Invalid weekly timer response")
+        return ac.validate_week_list(results.get("weekList"))
+
+    async def async_change_weekly_timers(self, mutate) -> list:
+        """Serialize local writes and reject changed or unverifiable snapshots.
+
+        Other app clients are not covered by this lock. A cloud write between
+        the second read and SET can still be overwritten: no CAS is exposed.
+        """
+        async with self._timer_lock:
+            original = await self.async_get_weekly_timers()
+            updated = deepcopy(original)
+            mutate(updated)
+            ac.validate_week_list(updated)
+            if original != await self.async_get_weekly_timers():
+                raise RuntimeError("Timer schedule changed concurrently; retry")
+            try:
+                await self._timer_request("ACSetAirconTimerNewProtocol", {"weekList": updated})
+                actual = await self.async_get_weekly_timers()
+            except Exception as err:
+                raise RuntimeError("Timer write may have applied; refresh before retrying") from err
+            if ac.canonical_week_list(actual) != ac.canonical_week_list(updated):
+                raise RuntimeError("Timer write could not be verified; refresh before retrying")
+            return actual
+
+    async def async_get_timer_status(self) -> int:
+        response = await self._timer_request("ACGetAirconFixTimeStatusInfo")
+        results = response.get("results")
+        value = results.get("fixTimeStatus") if isinstance(results, dict) else None
+        if type(value) is not int or value not in (0, 1):
+            self._timer_status = None
+            raise ValueError("Invalid timer master switch response")
+        self._timer_status = value
+        return value
+
+    async def async_set_timer_status(self, enabled: bool) -> None:
+        async with self._timer_lock:
+            await self.async_get_timer_status()
+            try:
+                await self._timer_request("ACSetAirconFixTimeStatusInfo", {"fixTimeStatus": int(enabled)})
+                if await self.async_get_timer_status() != int(enabled):
+                    raise RuntimeError("Timer master switch readback mismatch")
+            except Exception:
+                self._timer_status = None
+                raise
 
     async def async_set_split_sleep(self, enabled: bool) -> None:
         """Send sleep only after a fresh AirconCommon status read."""

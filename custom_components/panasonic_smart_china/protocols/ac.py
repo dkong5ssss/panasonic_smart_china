@@ -8,6 +8,9 @@ Sources:
 """
 from __future__ import annotations
 
+import json
+from copy import deepcopy
+
 from .base import (
     API_BASE,
     CATEGORY_AC,
@@ -20,6 +23,49 @@ from .base import (
 
 DEVICE_SUBTYPE_AC_DUCTED_0900 = "AC_DUCTED_0900"
 DEVICE_SUBTYPE_AC_SPLIT_0900 = "AC_SPLIT_0900"
+
+# Official page initializes timerSwitch to 0 and never mutates it; it uses
+# runStatus (48/49), not timerSwitch, for ON/OFF. Other values are opaque.
+TIMER_COPY_FIELDS = ("runMode", "setTemperature", "windSet", "orientationWindSet",
+                     "portraitWindSet", "nanoe", "nanoeX", "o2Set", "scene",
+                     "ervWind", "ervMode", "highCool", "elecHeat", "sceneDehumidify")
+
+
+def validate_week_list(weeks):
+    """Refuse malformed or ambiguous schedules without dropping any fields."""
+    if not isinstance(weeks, list):
+        raise ValueError("weekList is not a list")
+    seen = set()
+    for day in weeks:
+        if not isinstance(day, dict):
+            raise ValueError("Invalid weekday")
+        week = day.get("week")
+        if type(week) is not int or week not in range(1, 8) or week in seen:
+            raise ValueError("Invalid or duplicated weekday")
+        seen.add(week)
+        timers = day.get("timerList")
+        if not isinstance(timers, list):
+            raise ValueError("Invalid timerList")
+        minutes = set()
+        for timer in timers:
+            if not isinstance(timer, dict):
+                raise ValueError("Invalid timer")
+            minute = timer.get("startTime")
+            if type(minute) is not int or not 0 <= minute < 1440 or minute in minutes:
+                raise ValueError("Invalid or duplicated timer time")
+            minutes.add(minute)
+            if type(timer.get("runStatus")) is not int or timer["runStatus"] not in (48, 49):
+                raise ValueError("Unknown timer runStatus")
+    return weeks
+
+
+def canonical_week_list(weeks):
+    """Ignore ordering only; preserve and compare all fields and values."""
+    result = deepcopy(validate_week_list(weeks))
+    for day in result:
+        day["timerList"].sort(key=lambda timer: timer["startTime"])
+    result.sort(key=lambda day: day["week"])
+    return json.dumps(result, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 # Ducted AC (CZ-RD501DW2) safe keys for Read-Modify-Write on ACDevSetStatusInfoAW.
 AC_DUCTED_SAFE_CONTROL_KEYS = [

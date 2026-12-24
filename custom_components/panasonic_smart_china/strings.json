@@ -42,9 +42,10 @@
     "step": {
       "init": {
         "title": "Devices on this account",
-        "description": "Select the Panasonic smart appliances Home Assistant should manage. Unchecked devices are removed from this integration.",
+        "description": "Select devices and optionally a shared fallback temperature sensor for all climate entities on this account. Leave the sensor blank to disable fallback.",
         "data": {
-          "devices": "Devices"
+          "devices": "Devices",
+          "external_temperature_sensor": "Fallback temperature sensor (entity ID)"
         }
       }
     },
