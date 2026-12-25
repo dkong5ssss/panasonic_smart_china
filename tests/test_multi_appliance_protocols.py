@@ -285,7 +285,7 @@ class MultiApplianceProtocolTests(unittest.TestCase):
         # Remembered companion fields from 48-field JDBQVL2 status_all dumps (#16 / #27).
         self.assertEqual(
             proto["run_mode_remembered_fields"][3],
-            {"timeSet": "remVentilationTimeSet"},
+            {"timeSet": "remVentilationTimeSet", "windVoSet": "remVentilationWindVoSet"},
         )
         self.assertEqual(
             proto["run_mode_remembered_fields"][4],
@@ -310,7 +310,6 @@ class MultiApplianceProtocolTests(unittest.TestCase):
         self.assertEqual(
             proto["run_mode_linked_changes"],
             {
-                3: {"windDirectionSet": 6, "windKindSet": 1, "windVoSet": 0},
                 6: {"windDirectionSet": 6, "windKindSet": 2},
             },
         )

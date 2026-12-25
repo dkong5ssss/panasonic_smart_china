@@ -143,11 +143,8 @@ YUBA_MODE_ALLOWED_TIME_SETS = {
 #   0=待机, 3=换气, 4=凉干燥, 5=热干燥, 6=纳诺怡.
 # 取暖 / 全暖(宝宝模式) are omitted until a live dump confirms 1 vs 2
 # (national regulation disables remote heating in the official App).
-# Live v2.1.10 testing confirmed 凉干燥(4)/热干燥(5)/纳诺怡(6) work without
-# windVoSet (live dumps report windVoSet=1 for those modes), while 换气(3)
-# still reverted and is the only exposed mode with windVoSet=0 and its own
-# remVentilationWindVoSet field. Use a JDBQVL2-only 13-field SET bean to send
-# windVoSet=0 for 换气(3) without altering the shared 12-field FV54BA1C bean.
+# Ventilation exposes only timer and volume. Direction and kind persist even
+# in standby, so leave them at the no-change sentinel for this mode (#27).
 YUBA_JDBQVL2_RUN_MODE_TO_OPTION = {
     0: RUN_MODE_STANDBY,
     3: RUN_MODE_EXAIR,
@@ -186,6 +183,7 @@ YUBA_JDBQVL2_LIGHT_MODE_OPTIONS = {
 YUBA_JDBQVL2_RUN_MODE_REMEMBERED_FIELDS = {
     3: {
         "timeSet": "remVentilationTimeSet",
+        "windVoSet": "remVentilationWindVoSet",
     },
     4: {
         "timeSet": "remCoolDryTimeSet",
@@ -206,7 +204,6 @@ YUBA_JDBQVL2_RUN_MODE_REMEMBERED_FIELDS = {
 # 0820/54BA1C menuPage.js case 6 (WINDDIR_VAL.AUTO=6, WIND_KIND.PROLIFERATION=2).
 # 换气(3) and 纳诺怡(6) do not expose rem*WindDirec / rem*WindKind in statusAll.
 YUBA_JDBQVL2_RUN_MODE_LINKED_CHANGES = {
-    3: {"windDirectionSet": 6, "windKindSet": 1, "windVoSet": 0},
     6: {"windDirectionSet": 6, "windKindSet": 2},
 }
 
