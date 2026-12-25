@@ -6,7 +6,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import get_account
-from .protocols.ac import DEVICE_SUBTYPE_AC_SPLIT_0900
+from .protocols.ac import DEVICE_SUBTYPE_AC_SPLIT_0900, SPLIT_BOOST_MODES, split_ac_boost_state
 
 _DEVICE_CLASS_MAP = {
     "outlet": SwitchDeviceClass.OUTLET,
@@ -185,18 +185,20 @@ class PanasonicDeclarativeSwitch(CoordinatorEntity, SwitchEntity):
                     return False
             except (TypeError, ValueError):
                 return False
-        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.unique_suffix == "powerful_heat":
-            try:
-                return (int(self.coordinator.field_value("runStatus")) == 48
-                        and int(self.coordinator.field_value("runMode")) == 67
-                        and int(self.coordinator.field_value("highWarmEx")) == 1
-                        and int(self.coordinator.field_value("highCool")) in (0, 1))
-            except (TypeError, ValueError):
-                return False
+        if self._is_boost:
+            return self.is_on is not None
         return True
 
     @property
+    def _is_boost(self) -> bool:
+        return (self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900
+                and self._spec.unique_suffix in SPLIT_BOOST_MODES)
+
+    @property
     def is_on(self) -> bool | None:
+        if self._is_boost:
+            # Missing status must not fall back to a previous command's mode.
+            return split_ac_boost_state(self.coordinator.data or {}, self._spec.unique_suffix)
         raw = self.coordinator.field_value(self._spec.key)
         if raw in (None, ""):
             return None
@@ -213,16 +215,16 @@ class PanasonicDeclarativeSwitch(CoordinatorEntity, SwitchEntity):
         return None
 
     async def async_turn_on(self, **kwargs) -> None:
-        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.unique_suffix == "powerful_heat":
-            await self.coordinator.async_set_split_powerful_heat(True)
+        if self._is_boost:
+            await self.coordinator.async_set_split_boost(self._spec.unique_suffix, True)
         elif self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.key == "sleep":
             await self.coordinator.async_set_split_sleep(True)
         else:
             await self.coordinator.async_set_field(self._spec.key, self._spec.on_value)
 
     async def async_turn_off(self, **kwargs) -> None:
-        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.unique_suffix == "powerful_heat":
-            await self.coordinator.async_set_split_powerful_heat(False)
+        if self._is_boost:
+            await self.coordinator.async_set_split_boost(self._spec.unique_suffix, False)
         elif self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.key == "sleep":
             await self.coordinator.async_set_split_sleep(False)
         else:

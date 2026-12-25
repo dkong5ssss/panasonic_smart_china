@@ -169,19 +169,35 @@ class MultiApplianceProtocolTests(unittest.TestCase):
                 self.assertIsNone(split_ac_sleep_command(status, True))
                 self.assertIsNone(split_ac_sleep_command(status, False))
 
-    def test_split_ac_powerful_heat_experimental_sparse_and_guard(self):
-        from custom_components.panasonic_smart_china.protocols.ac import split_ac_powerful_heat_command
+    def test_split_ac_powerful_mode_and_guard(self):
+        from custom_components.panasonic_smart_china.protocols.ac import (
+            split_ac_boost_state, split_ac_boost_command,
+        )
 
-        status = {"runStatus": "48", "runMode": "67", "highWarmEx": "1", "highCool": "0"}
-        self.assertEqual(split_ac_powerful_heat_command(status, True),
-                         {"buzzer": 65, "runStatus": 48, "highCool": 1})
-        self.assertEqual(split_ac_powerful_heat_command({**status, "highCool": 1}, False),
-                         {"buzzer": 65, "runStatus": 48, "highCool": 0})
-        for key, value in (("runStatus", 49), ("runMode", 66), ("highWarmEx", 0),
-                           ("highWarmEx", 255), ("highCool", 255), ("highCool", None)):
-            with self.subTest(key=key, value=value):
-                self.assertIsNone(split_ac_powerful_heat_command({**status, key: value}, True))
-                self.assertIsNone(split_ac_powerful_heat_command({**status, key: value}, False))
+        for target, mode, cap in (("powerful_cool", 66, "highCoolEx"),
+                                  ("powerful_heat", 67, "highWarmEx")):
+            other = 67 if mode == 66 else 66
+            active = {"runStatus": "48", "runMode": str(mode), cap: "1", "highCool": "1"}
+            self.assertTrue(split_ac_boost_state(active, target))
+            self.assertEqual(split_ac_boost_command(active, target, True), {})
+            self.assertEqual(split_ac_boost_command(active, target, False),
+                             {"buzzer": 65, "runStatus": 48, "highCool": 0})
+            for status in ({**active, "runMode": other}, {**active, "highCool": 0}):
+                self.assertFalse(split_ac_boost_state(status, target))
+                self.assertEqual(split_ac_boost_command(status, target, False), {})
+                self.assertEqual(split_ac_boost_command(status, target, True),
+                                 {"buzzer": 65, "runStatus": 48, "runMode": mode, "highCool": 1})
+            off = {**active, "runStatus": 49}
+            self.assertFalse(split_ac_boost_state(off, target))
+            self.assertEqual(split_ac_boost_command(off, target, False), {})
+            self.assertEqual(split_ac_boost_command(off, target, True),
+                             {"buzzer": 65, "runStatus": 48})
+            for key, value in (("runStatus", 255), ("runMode", None), (cap, 0),
+                               (cap, 255), ("highCool", 255), ("highCool", None)):
+                invalid = {**active, key: value}
+                self.assertIsNone(split_ac_boost_state(invalid, target))
+                for enabled in (True, False):
+                    self.assertIsNone(split_ac_boost_command(invalid, target, enabled))
         proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_AC_SPLIT_0900]
         spec = next(s for s in proto["declarative_switches"] if s.unique_suffix == "powerful_heat")
         self.assertEqual((spec.key, spec.capability_key), ("highCool", "highWarmEx"))
