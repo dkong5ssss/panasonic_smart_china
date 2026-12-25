@@ -802,8 +802,12 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             run_mode, {}
         )
         for target_field, source_field in remembered.items():
+            raw_value = self._last_params.get(source_field)
+            # JDBQVL2 ventilation: zero is valid; never coerce arbitrary values.
+            if source_field == "remVentilationWindVoSet" and str(raw_value) not in ("0", "1"):
+                continue
             try:
-                rem_value = int(self._last_params.get(source_field))
+                rem_value = int(raw_value)
             except (TypeError, ValueError):
                 rem_value = None
             if rem_value is None or rem_value == 255:

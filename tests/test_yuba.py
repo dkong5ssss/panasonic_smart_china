@@ -599,6 +599,7 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
         # Echo remembered per-mode fields from the 48-field status_all dump.
         rem_status = {
             "remVentilationTimeSet": 12,
+            "remVentilationWindVoSet": 0,
             "remCoolDryTimeSet": 6,
             "remCoolDryWindDirec": 6,
             "remCoolDryWindKind": 1,
@@ -609,7 +610,7 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
         }
         cases = (
             (const.RUN_MODE_STANDBY, 0, {"timeSet": 255, "windDirectionSet": 255, "windKindSet": 255, "windVoSet": 255}),
-            (const.RUN_MODE_EXAIR, 3, {"timeSet": 12, "windDirectionSet": 6, "windKindSet": 1, "windVoSet": 0}),
+            (const.RUN_MODE_EXAIR, 3, {"timeSet": 12, "windDirectionSet": 255, "windKindSet": 255, "windVoSet": 0}),
             (const.RUN_MODE_COOL_DRY, 4, {"timeSet": 6, "windDirectionSet": 6, "windKindSet": 1, "windVoSet": 255}),
             (const.RUN_MODE_HEAT_DRY, 5, {"timeSet": 6, "windDirectionSet": 6, "windKindSet": 1, "windVoSet": 255}),
             (const.RUN_MODE_NANOE, 6, {"timeSet": 3, "windDirectionSet": 6, "windKindSet": 2, "windVoSet": 255}),
@@ -651,9 +652,8 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(posted[0][1]["params"]["runningMode"], 3)
         self.assertEqual(posted[0][1]["params"]["timeSet"], 255)
-        self.assertEqual(posted[0][1]["params"]["windDirectionSet"], 6)
-        self.assertEqual(posted[0][1]["params"]["windKindSet"], 1)
-        self.assertEqual(posted[0][1]["params"]["windVoSet"], 0)
+        for key in ("windDirectionSet", "windKindSet", "windVoSet"):
+            self.assertEqual(posted[0][1]["params"][key], 255)
         posted = await self._send(
             coordinator, lambda: coordinator.async_set_run_mode(const.RUN_MODE_COOL_DRY)
         )
@@ -672,6 +672,25 @@ class YubaCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(posted_on[0][1]["params"]["runningMode"], 3)
         posted_off = await self._send(coordinator, coordinator.async_turn_off)
         self.assertEqual(posted_off[0][1]["params"]["runningMode"], 0)
+
+    async def test_jdbqvl2_ventilation_uses_only_valid_remembered_volume(self):
+        for raw, expected in ((0, 0), (1, 1), ("1", 1), (255, 255), (99, 255),
+                              (-1, 255), (None, 255), ("bad", 255), (0.5, 255)):
+            with self.subTest(raw=raw):
+                coord = make_coordinator(const.DEVICE_SUBTYPE_YUBA_JDBQVL2, "JDBQVL2")
+                coord._last_params = {
+                    **coord._default_params, "runM": 0, "windDirectionSet": 6,
+                    "windKindSet": 1, "remVentilationTimeSet": 16,
+                    "remVentilationWindVoSet": raw,
+                }
+                posted = await self._send(coord, coord.async_turn_on)
+                self.assertEqual(len(posted), 1)
+                params = posted[0][1]["params"]
+                self.assertEqual(params["runningMode"], 3)
+                self.assertEqual(params["timeSet"], 16)
+                self.assertEqual(params["windVoSet"], expected)
+                self.assertEqual(params["windDirectionSet"], 255)
+                self.assertEqual(params["windKindSet"], 255)
 
     async def test_power_helpers_use_running_mode(self):
         coordinator = make_coordinator(const.DEVICE_SUBTYPE_YUBA, "Aircle-05-15")
