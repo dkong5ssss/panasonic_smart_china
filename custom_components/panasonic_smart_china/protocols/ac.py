@@ -266,22 +266,45 @@ def split_ac_sleep_command(status: dict, enabled: bool) -> dict | None:
     }
 
 
-def split_ac_powerful_heat_command(status: dict, enabled: bool) -> dict | None:
-    """Experimental minimal variant of MorePage's shared highCool action.
+# AirconCommon MorePage: one boost bit, disambiguated by the active HVAC mode.
+SPLIT_BOOST_MODES = {
+    "powerful_cool": (66, "highCoolEx"),
+    "powerful_heat": (67, "highWarmEx"),
+}
 
-    Restrict to already-running heat: unlike the app we do not start the unit,
-    change temperature, enable electric heat, or guess other optional fields.
-    Whether this minimal command works on a given device needs live testing.
-    """
-    try:
-        if (int(status.get("runStatus")) != 48
-                or int(status.get("runMode")) != 67
-                or int(status.get("highWarmEx")) != 1
-                or int(status.get("highCool")) not in (0, 1)):
-            return None
-    except (TypeError, ValueError):
+
+def split_ac_boost_state(status: dict, target: str) -> bool | None:
+    """Unknown status must never authorize a power-on or mode change."""
+    if target not in SPLIT_BOOST_MODES:
         return None
-    return {"buzzer": 65, "runStatus": 48, "highCool": int(enabled)}
+    mode, capability = SPLIT_BOOST_MODES[target]
+    if str(status.get(capability)) != "1":
+        return None
+    power = str(status.get("runStatus"))
+    if power == "49":
+        return False
+    current = str(status.get("runMode"))
+    boost = str(status.get("highCool"))
+    if (power != "48" or current not in {str(v) for v in AC_SPLIT_HVAC_TO_WIRE.values()}
+            or boost not in ("0", "1")):
+        return None
+    return current == str(mode) and boost == "1"
+
+
+def split_ac_boost_command(status: dict, target: str, enabled: bool) -> dict | None:
+    """Return the next sparse step, {} for no-op, None for unsafe inputs."""
+    active = split_ac_boost_state(status, target)
+    if active is None:
+        return None
+    if active == enabled:
+        return {}
+    command = {"buzzer": 65, "runStatus": 48}
+    if str(status["runStatus"]) == "49":
+        return command  # Wait for a confirmed ON before sending the requested mode.
+    if enabled:
+        command["runMode"] = SPLIT_BOOST_MODES[target][0]
+    command["highCool"] = int(enabled)
+    return command
 
 
 AC_SPLIT_HVAC_TO_WIRE = {

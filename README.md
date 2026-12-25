@@ -71,7 +71,7 @@
 | 机型 / 系列 | 子类型 | 接口与主要实体 | 状态 |
 | --- | --- | --- | --- |
 | 风管机 / 家用多联机（CZ-RD501DW2 等） | 默认 `0900` | `ACDevGetStatusInfoAW` / `ACDevSetStatusInfoAW`：`climate`（开关、制冷/制热/除湿/自动、16–30℃ 设温、风速与静音）、回风/室外温度与湿度/故障码 `sensor`、纳诺怡与节能 `switch` | ✅ 社区实机验证 |
-| 2024 分体空调（挂机/柜机） | `AirconCommon*` | 读 `ACDevGetStatusInfoAW` / 写 `ACDevSetStatusNewProtocol`：`climate`（含送风模式、0.5℃ 步进、20–100%/自动风速）、垂直/水平扫风与场景 `select`、自清洁/柔湿制冷/辅热/灯光/UVC 等 `switch`、新风/故障/滤网 `binary_sensor`、回风温度与故障码 `sensor` | ✅ 社区实机验证 |
+| 2024 分体空调（挂机/柜机） | `AirconCommon*` | 读 `ACDevGetStatusInfoAW` / 写 `ACDevSetStatusNewProtocol`：`climate`（含送风模式、0.5℃ 步进、20–100%/自动风速）、垂直/水平扫风与场景 `select`、强智冷与强智暖（实验性，可开机并切换冷暖模式）/自清洁/柔湿制冷/辅热/灯光/UVC 等 `switch`、新风/故障/滤网 `binary_sensor`、回风温度与故障码 `sensor` | ✅ 社区实机验证 |
 
 ### 6. 冰箱（category `0100`）
 

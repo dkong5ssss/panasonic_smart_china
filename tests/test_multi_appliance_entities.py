@@ -64,6 +64,7 @@ def make_coordinator(subtype, device_id, dev_sub_type_id="", name="Test Device",
     coord._device_name = name
     coord._dev_sub_type_id = dev_sub_type_id
     coord._command_cache = {}
+    coord._boost_lock = coordinator_mod.asyncio.Lock()
     coord._apply_protocol(subtype)
     coord._last_params = dict(coord._default_params)
     if data:
@@ -88,15 +89,17 @@ class FakeEntry:
 
 class SplitSleepSwitchTests(unittest.IsolatedAsyncioTestCase):
     async def test_powerful_heat_sparse_status_guard_and_isolation(self):
-        status = {"runStatus": 48, "runMode": 67, "highWarmEx": 1, "highCool": 0}
+        status = {"runStatus": 48, "runMode": 67, "highWarmEx": 1, "highCoolEx": 1, "highCool": 0}
         coord = make_coordinator(const.DEVICE_SUBTYPE_AC_SPLIT_0900,
                                  "AABBCCDDEEFF_0900_2", data=status)
         added = []
         await switch.async_setup_entry(SimpleNamespace(coordinators={coord.device_id: coord}),
                                        FakeEntry(), added.extend)
         entity = next(s for s in added if s.unique_id.endswith("_powerful_heat"))
+        cool = next(s for s in added if s.unique_id.endswith("_powerful_cool"))
         self.assertTrue(entity.available)
         self.assertFalse(entity.is_on)
+        coord.async_set_updated_data.side_effect = lambda data: setattr(coord, "data", data)
         coord._fetch_status = AsyncMock(side_effect=lambda: dict(status))
         posted = []
 
@@ -115,16 +118,66 @@ class SplitSleepSwitchTests(unittest.IsolatedAsyncioTestCase):
             await entity.async_turn_on()
             self.assertTrue(posted[-1][0].endswith("/ACDevSetStatusNewProtocol"))
             self.assertEqual(posted[-1][1]["params"],
-                             {"buzzer": 65, "runStatus": 48, "highCool": 1})
+                             {"buzzer": 65, "runStatus": 48, "runMode": 67, "highCool": 1})
+            self.assertTrue(entity.is_on)
+            self.assertFalse(cool.is_on)
             self.assertNotIn("highCool", coord._command_cache)
             status["highCool"] = 1
             await entity.async_turn_off()
             self.assertEqual(posted[-1][1]["params"],
                              {"buzzer": 65, "runStatus": 48, "highCool": 0})
             status["runMode"] = 66
+            await entity.async_turn_off()  # Never cancel cooling via the heat switch.
+            self.assertEqual(len(posted), 2)
+            await entity.async_turn_on()
+            self.assertEqual(posted[-1][1]["params"]["runMode"], 67)
+            status["highWarmEx"] = 0
             with self.assertRaises(ValueError):
                 await entity.async_turn_on()
-            self.assertEqual(len(posted), 2)
+            self.assertEqual(len(posted), 3)
+
+    async def test_boost_from_standby_waits_for_power_confirmation(self):
+        off = {"runStatus": 49, "runMode": 67, "highCoolEx": 1, "highCool": 0}
+        coord = make_coordinator(const.DEVICE_SUBTYPE_AC_SPLIT_0900, "AC_0900_2", data=off)
+        added = []
+        await switch.async_setup_entry(SimpleNamespace(coordinators={coord.device_id: coord}),
+                                        FakeEntry(), added.extend)
+        cool = next(s for s in added if s.unique_id.endswith("_powerful_cool"))
+        self.assertTrue(cool.available)
+        self.assertFalse(cool.is_on)
+        on = {**off, "runStatus": 48}
+        coord._command_cache.update({"runMode": 66, "runStatus": 48, "elecHeat": 1})
+        for key in ("runMode", "runStatus"):
+            partial = {**on, "runMode": 66, "highCool": 1}
+            del partial[key]
+            coord.data = coord._last_params = partial
+            self.assertIsNone(cool.is_on)
+            self.assertFalse(cool.available)
+        coord.data = coord._last_params = off
+        session = MagicMock()
+        session.post = AsyncMock()
+        session.post.return_value.json = AsyncMock(return_value={"results": {}})
+        coord._fetch_status = AsyncMock(side_effect=[off, off, on])
+        with (
+            patch.object(coordinator_mod, "async_get_clientsession", lambda hass: session),
+            patch.object(coordinator_mod.asyncio, "sleep", AsyncMock()),
+        ):
+            await cool.async_turn_on()
+            self.assertEqual([c.kwargs["json"]["params"] for c in session.post.await_args_list], [
+                {"buzzer": 65, "runStatus": 48},
+                {"buzzer": 65, "runStatus": 48, "runMode": 66, "highCool": 1},
+            ])
+            session.post.reset_mock()
+            coord._fetch_status = AsyncMock(return_value=off)
+            with self.assertRaises(TimeoutError):
+                await cool.async_turn_on()
+            self.assertEqual(session.post.await_count, 1)
+            coord.async_set_updated_data.reset_mock()
+            coord._fetch_status = AsyncMock(side_effect=[off, on])
+            session.post.return_value.json.side_effect = [{"results": {}}, {"errorCode": 9999}]
+            with self.assertRaises(RuntimeError):
+                await cool.async_turn_on()
+            coord.async_set_updated_data.assert_called_once_with(on)
 
     async def test_sleep_exact_payload_guard_and_normal_control(self):
         status = {"runStatus": 48, "sleepEx": 1, "sleep": 0,

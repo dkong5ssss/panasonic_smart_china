@@ -97,6 +97,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         )
         self._dev_sub_type_id = device_config.get(CONF_DEV_SUB_TYPE_ID)
         self._timer_lock = asyncio.Lock()
+        self._boost_lock = asyncio.Lock()
         self._timer_status: int | None = None
         self._command_cache: dict[str, Any] = {}
         self._last_status_ok: datetime | None = None
@@ -772,19 +773,44 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         changes = ac.split_ac_sleep_command(status or {}, enabled)
         if changes is None:
             raise ValueError("Sleep requires a powered-on device with sleep capability and valid status")
-        await self.async_send_command(changes, _split_sleep_sparse=True)
+        await self.async_send_command(changes, _split_sparse=True)
 
-    async def async_set_split_powerful_heat(self, enabled: bool) -> None:
-        """Send a minimal experimental heat boost after a fresh status read."""
-        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
-            raise ValueError("Powerful heat requires AirconCommon")
-        status = await self._fetch_status()
-        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
-            raise ValueError("AirconCommon protocol no longer active")
-        changes = ac.split_ac_powerful_heat_command(status or {}, enabled)
-        if changes is None:
-            raise ValueError("Powerful heat requires running heat mode and valid capability and status")
-        await self.async_send_command(changes, _split_sleep_sparse=True)
+    async def async_set_split_boost(self, target: str, enabled: bool) -> None:
+        """Serialize the two boost switches, which share one wire bit."""
+        async with self._boost_lock:
+            if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+                raise ValueError("Boost requires AirconCommon")
+            status = await self._fetch_status()
+            if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+                raise ValueError("AirconCommon protocol no longer active")
+            changes = ac.split_ac_boost_command(status or {}, target, enabled)
+            if changes is None:
+                raise ValueError("Invalid boost capability or status")
+            if not changes:
+                self.async_set_updated_data(status)
+                return
+            if "highCool" not in changes:
+                # Official MorePage powers on first. Never trust the optimistic
+                # update or a queued command ID as proof the device started.
+                await self.async_send_command(changes, refresh=False, _split_sparse=True)
+                for _ in range(5):
+                    await asyncio.sleep(1)
+                    status = await self._fetch_status()
+                    if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+                        raise ValueError("AirconCommon protocol no longer active")
+                    if status and str(status.get("runStatus")) == "48":
+                        break
+                else:
+                    await self.async_request_refresh()
+                    raise TimeoutError("Power-on not confirmed; boost was not sent")
+                # Report confirmed power even if the second step fails.
+                self.async_set_updated_data(status)
+                changes = ac.split_ac_boost_command(status, target, enabled)
+                if changes is None:
+                    raise ValueError("Invalid boost capability or status after power-on")
+                if not changes:
+                    return
+            await self.async_send_command(changes, _split_sparse=True)
 
     def _run_mode_changes(self, run_mode: int) -> dict:
         """Return the run-mode change plus any protocol-linked field changes."""
@@ -1025,6 +1051,11 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
 
             merged = protocol["default_params"].copy()
             merged.update(results)
+            if subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+                # Do not infer standby or cooling from defaults for boost actions.
+                for key in ("runStatus", "runMode"):
+                    if key not in results:
+                        merged.pop(key, None)
             if protocol.get("raw_signature_keys"):
                 raw_source = (
                     (self._last_status_all_raw or {})
@@ -1343,7 +1374,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         *,
         refresh: bool = True,
         _retried: bool = False,
-        _split_sleep_sparse: bool = False,
+        _split_sparse: bool = False,
     ) -> None:
         """Send a control request using the active protocol's payload contract."""
         if not self._url_set:
@@ -1365,11 +1396,11 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             wire_changes = dict(changes)
 
         if (self._device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900
-                and "sleep" in wire_changes and not _split_sleep_sparse):
+                and "sleep" in wire_changes and not _split_sparse):
             raise ValueError("AirconCommon sleep requires its guarded sparse action")
-        if _split_sleep_sparse and self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
-            raise ValueError("Sparse sleep command requires AirconCommon")
-        extra_sleep_keys = {"rd", "aidSleep"} if _split_sleep_sparse else set()
+        if _split_sparse and self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("Sparse command requires AirconCommon")
+        extra_sleep_keys = {"rd", "aidSleep"} if _split_sparse else set()
         allowed_changes = {
             key: value
             for key, value in wire_changes.items()
@@ -1383,7 +1414,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             )
             return
 
-        if self._sparse_control_payload or _split_sleep_sparse:
+        if self._sparse_control_payload or _split_sparse:
             # Sparse single-field protocols (0840 humidifier, 0630 knob):
             # send ONLY the requested changed fields (plus identity if nested).
             current_params = dict(allowed_changes)
@@ -1490,7 +1521,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 if refreshed:
                     await self.async_send_command(
                         internal_changes, refresh=refresh, _retried=True,
-                        _split_sleep_sparse=_split_sleep_sparse,
+                        _split_sparse=_split_sparse,
                     )
                     return
             if error_code and error_code != "0":
@@ -1510,11 +1541,14 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         }
         if not hasattr(self, "_command_cache"):
             self._command_cache = {}
-        if _split_sleep_sparse:
+        if _split_sparse:
             for key in applied_internal_changes:
                 self._command_cache.pop(key, None)
         else:
             self._command_cache.update(applied_internal_changes)
+        if _split_sparse and not refresh:
+            # Power step only: do not display an unconfirmed startup.
+            return
         optimistic_params = self._default_params.copy()
         optimistic_params.update(self._last_params)
         optimistic_params.update(applied_internal_changes)
