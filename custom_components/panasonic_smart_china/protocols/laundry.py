@@ -16,6 +16,7 @@ from .base import (
     VERIFICATION_LIVE,
     DeclarativeBinarySensorSpec,
     DeclarativeButtonSpec,
+    DeclarativeNumberSpec,
     DeclarativeSensorSpec,
     DeclarativeSwitchSpec,
 )
@@ -137,6 +138,10 @@ LAUNDRY_STATUS_TO_SET_MAP = {
     "rinseCycleOrg": "rinseCycle",
     "spinCycleOrg": "spinCycle",
     "supplyAirCycleStatus": "supplyAirCycle",
+    **{f"{key}Org": f"{key}Cycle" for key in (
+        "dry", "preWash", "easyIroning", "nanoe", "supplyAir", "cool", "selfPut",
+        "bitsClean", "preHandle",
+    )},
 }
 
 PARAMS_WASHER_TEMPLATE = {
@@ -241,7 +246,36 @@ PARAMS_DRYER_TEMPLATE = {
     "cpId": 0,
 }
 
+# BD158 fields verified against 0600/32 and 0610/29 washPage.js.
+# timeDelayResidual is in HOURS; runingTimeResidual is already in minutes.
+SPIN_SPEED = {0: "500", 2: "700", 4: "900", 5: "1000", 7: "1200", 9: "1400", 11: "1600", 15: "不脱水"}
+WATER_LEVEL = {0: "少量", 1: "低", 2: "中", 4: "高"}
+DRY_TYPE = {0: "自动", 1: "低温", **{
+    i: f"定时{minutes}分钟" for i, minutes in enumerate((30, 60, 90, 120, 180, 210), 2)
+}}
+
+
+def normalize_status(data: dict) -> None:
+    """Preserve legacy entity IDs and never turn missing door data into 'closed'."""
+    for dest, source in (("doorStatus", "gateStatus"), ("filterCleanRemind", "filterCleanReminder"),
+                         ("waterBoxFull", "waterFullReminder")):
+        raw = str(data.get(source))
+        if str(data.get(dest)) not in ("0", "1") and raw in ("0", "1"):
+            data[dest] = 1 - int(raw) if source == "gateStatus" else int(raw)
+
+
+def _setting(key, label, options):
+    return {"field": key, "name_suffix": label, "options": options,
+            "suffix": f"set_{key}", "require_present": True, "require_remote_key": "remoteStatus"}
+
+
 LAUNDRY_COMMON_SENSORS = (
+    DeclarativeSensorSpec("runingTimeTotal", "总运行时间", "duration_total", device_class="duration", unit="min"),
+    DeclarativeSensorSpec("timeDelayResidual", "预约剩余", "delay_remaining", device_class="duration", unit="h"),
+    DeclarativeSensorSpec("waterTemp", "实际水温", "water_temperature", device_class="temperature", unit="°C", invalid_values=frozenset({127, 255, 65535})),
+    DeclarativeSensorSpec("dryType", "烘干类型", "dry_type", value_map=DRY_TYPE),
+    DeclarativeSensorSpec("dryTime", "烘干时间", "dry_time", device_class="duration", unit="min"),
+    DeclarativeSensorSpec("washModel", "洗涤模式", "wash_model", value_map={0: "洗涤", 1: "洗干", 2: "烘干", 3: "护理", 4: "健康"}),
     DeclarativeSensorSpec("runingStage", "运行阶段", "run_stage", icon="mdi:washing-machine", value_map=LAUNDRY_RUN_STAGE, invalid_values=frozenset({255})),
     DeclarativeSensorSpec("runingStatus", "运行状态", "run_status", icon="mdi:play-pause", value_map=LAUNDRY_RUN_STATUS, invalid_values=frozenset({255})),
     DeclarativeSensorSpec("program", "当前程序", "program", icon="mdi:format-list-bulleted", value_map=LAUNDRY_PROGRAMS, invalid_values=frozenset({255})),
@@ -251,17 +285,25 @@ LAUNDRY_COMMON_SENSORS = (
 )
 
 WASHER_SENSORS = LAUNDRY_COMMON_SENSORS + (
+    DeclarativeSensorSpec("spinSpeed", "脱水转速 (rpm)", "spin_speed", value_map=SPIN_SPEED),
+    DeclarativeSensorSpec("waterLevel", "水位", "water_level", value_map=WATER_LEVEL),
+    DeclarativeSensorSpec("washTime", "洗涤时间", "wash_time", device_class="duration", unit="min"),
+    DeclarativeSensorSpec("spinTime", "脱水时间", "spin_time", device_class="duration", unit="min"),
+    DeclarativeSensorSpec("rinseTime", "漂洗次数", "rinse_count"),
     DeclarativeSensorSpec("detergentResidual", "洗衣液余量", "detergent_residual", icon="mdi:cup-water", value_map=LAUNDRY_LEVEL_TEXT, invalid_values=frozenset({255})),
     DeclarativeSensorSpec("softenerResidual", "柔软剂余量", "softener_residual", icon="mdi:cup-water", value_map=LAUNDRY_LEVEL_TEXT, invalid_values=frozenset({255})),
 )
 
 DRYER_SENSORS = LAUNDRY_COMMON_SENSORS + (
+    DeclarativeSensorSpec("drySpend", "干衣度", "dry_level"),
+    DeclarativeSensorSpec("airVo", "风量档位", "dry_air_volume"),
     DeclarativeSensorSpec("dryStyle", "烘干风格", "dry_style", icon="mdi:tumble-dryer", value_map=DRY_STYLE_MAP, invalid_values=frozenset({255})),
     DeclarativeSensorSpec("dryMode", "烘干模式", "dry_mode", icon="mdi:tumble-dryer", value_map=DRY_MODE_MAP, invalid_values=frozenset({255})),
     DeclarativeSensorSpec("dryTemp", "烘干温度", "dry_temp", icon="mdi:thermometer", value_map=DRY_TEMP_MAP, invalid_values=frozenset({255})),
 )
 
 LAUNDRY_COMMON_BINARY_SENSORS = (
+    DeclarativeBinarySensorSpec("runingStage", "预约中", "delay_active", on_values=(3, 4)),
     DeclarativeBinarySensorSpec("runingStage", "运转中", "running", device_class="running", on_values=(2,)),
     DeclarativeBinarySensorSpec("runingStage", "运转终了", "finished", icon="mdi:check-circle-outline", on_values=(5,)),
     DeclarativeBinarySensorSpec("runingStage", "运行异常", "fault", device_class="problem", on_values=(6,)),
@@ -272,11 +314,20 @@ LAUNDRY_COMMON_BINARY_SENSORS = (
 )
 
 WASHER_BINARY_SENSORS = LAUNDRY_COMMON_BINARY_SENSORS + (
+    *(DeclarativeBinarySensorSpec(key, name, f"washer_{key}") for key, name in (
+        ("extraRinse", "加漂洗"), ("mute", "静音"), ("preWash", "预洗"), ("agPlus", "光动银"),
+        ("activeFoam", "水氧泡沫净"), ("cycpump", "离心净水洗"), ("easyIroning", "免熨烫"),
+        ("nanoe", "nanoeX"), ("detergent", "洗衣液投放"), ("softener", "柔软剂投放"),
+    )),
     DeclarativeBinarySensorSpec("detergentLack", "洗衣液不足", "detergent_lack", device_class="problem"),
     DeclarativeBinarySensorSpec("softenerLack", "柔软剂不足", "softener_lack", device_class="problem"),
 )
 
 DRYER_BINARY_SENSORS = LAUNDRY_COMMON_BINARY_SENSORS + (
+    *(DeclarativeBinarySensorSpec(key, name, f"dryer_{key}") for key, name in (
+        ("careAgentLack", "护理剂不足"), ("careAgentBuyRemind", "护理剂购买提醒"),
+        ("delayClothes", "防皱保持"), ("washLinkSync", "洗烘联动"), ("keepFreshen", "清新保持"),
+    )),
     DeclarativeBinarySensorSpec("waterBoxFull", "水箱已满", "water_box_full", device_class="problem"),
 )
 
@@ -303,6 +354,10 @@ LAUNDRY_BUTTONS = (
 )
 
 WASHER_EXTRA_SELECTS = (
+    _setting("temperature", "设置水温", WASH_TEMP_MAP),
+    _setting("waterLevel", "设置水位", WATER_LEVEL),
+    _setting("spinSpeed", "设置转速 (rpm)", SPIN_SPEED),
+    _setting("dryType", "设置烘干类型", DRY_TYPE),
     {
         "field": "program",
         "options": WASHER_COMMON_PROGRAMS,
@@ -314,6 +369,7 @@ WASHER_EXTRA_SELECTS = (
 )
 
 DRYER_EXTRA_SELECTS = (
+    _setting("dryType", "设置烘干类型", DRY_TYPE),
     {
         "field": "program",
         "options": DRYER_COMMON_PROGRAMS,
@@ -352,14 +408,14 @@ KNOB_BUTTONS = (
     ),
 )
 
-LAUNDRY_PROTOCOLS = {
+LAUNDRY_PROTOCOLS: dict[str, dict] = {
     DEVICE_SUBTYPE_WASHER_0600: {
         "label": "Washer-0600",
         "categories": frozenset({CATEGORY_WASHER}),
         "verification": VERIFICATION_LIVE,
         "get_url": f"{API_BASE}WDevGetStatusInfoBD158",
         "set_url": f"{API_BASE}WDevSetStatusInfoCommon",
-        "default_params": {"runingStage": 0, "runingStatus": 0},
+        "default_params": {},
         "control_params": PARAMS_WASHER_TEMPLATE,
         "merge_current_status_for_control": True,
         "single_field_commands": False,
@@ -376,6 +432,11 @@ LAUNDRY_PROTOCOLS = {
         "option_to_run_mode": {},
         "signature_keys": frozenset({"runingStage", "runingStatus", "washCycleOrg", "detergentResidual"}),
         "extra_selects": WASHER_EXTRA_SELECTS,
+        "declarative_numbers": (
+            DeclarativeNumberSpec("washTime", "设置洗涤时间", "set_wash_time", 5, 75, 5, "min"),
+            DeclarativeNumberSpec("rinseTime", "设置漂洗次数", "set_rinse_count", 1, 3),
+            DeclarativeNumberSpec("spinTime", "设置脱水时间", "set_spin_time", 1, 15, unit="min"),
+        ),
         "declarative_switches": LAUNDRY_SWITCHES,
         "declarative_buttons": LAUNDRY_BUTTONS,
         "declarative_sensors": WASHER_SENSORS,
@@ -396,7 +457,7 @@ LAUNDRY_PROTOCOLS = {
         "verification": VERIFICATION_LIVE,
         "get_url": f"{API_BASE}WDevGetStatusInfoBD158",
         "set_url": f"{API_BASE}WDevSetStatusInfoCommon",
-        "default_params": {"runingStage": 0, "runingStatus": 0},
+        "default_params": {},
         "control_params": PARAMS_DRYER_TEMPLATE,
         "merge_current_status_for_control": True,
         "single_field_commands": False,
@@ -413,6 +474,9 @@ LAUNDRY_PROTOCOLS = {
         "option_to_run_mode": {},
         "signature_keys": frozenset({"runingStage", "runingStatus", "dryStyle", "dryMode"}),
         "extra_selects": DRYER_EXTRA_SELECTS,
+        "declarative_numbers": (
+            DeclarativeNumberSpec("dryTime", "设置烘干时间", "set_dry_time", 10, 120, 5, "min"),
+        ),
         "declarative_switches": LAUNDRY_SWITCHES,
         "declarative_buttons": LAUNDRY_BUTTONS,
         "declarative_sensors": DRYER_SENSORS,
@@ -465,3 +529,38 @@ LAUNDRY_SENSOR_KEYS_BY_SUBTYPE = {
     DEVICE_SUBTYPE_DRYER_0610: (),
     DEVICE_SUBTYPE_KNOB_0630: (),
 }
+
+# Only expose new controls on the BD158 subtypes with a documented control page.
+SETTINGS_SUBTYPES = {DEVICE_SUBTYPE_WASHER_0600: "32", DEVICE_SUBTYPE_DRYER_0610: "29"}
+SETTING_KEYS = {"dryType", "waterLevel", "spinSpeed", "temperature", "washTime",
+                "spinTime", "rinseTime", "dryTime"}
+
+
+def can_adjust(status: dict, key: str) -> bool:
+    """No edits during a cycle, even if the physical remote switch is on."""
+    return (str(status.get("remoteStatus")) == "1"
+            and str(status.get("runingStage")) == "1"
+            and str(status.get("runingStatus")) == "0"
+            and str(status.get("forbidSetting", 0)) == "0"
+            and str(status.get("program")) not in ("None", "", "255", "65535")
+            and str(status.get(key)) not in ("None", "", "255", "65535"))
+
+
+def setting_changes(subtype: str, status: dict, changes: dict) -> dict:
+    """Validate one BD158 setting and supply official companion flags."""
+    if len(changes) != 1:
+        raise ValueError("Only one laundry setting can change at a time")
+    key, value = next(iter(changes.items()))
+    if type(value) is not int or not can_adjust(status, key):
+        raise ValueError("Laundry setting unavailable; check remote control and program state")
+    cfg = LAUNDRY_PROTOCOLS[subtype]
+    for option in cfg["extra_selects"]:
+        if key == option["field"] and value in option["options"]:
+            return {**changes, "waterLevelSwitch": 1} if key == "waterLevel" else changes
+    for number in cfg["declarative_numbers"]:
+        if (key == number.key and number.min_value <= value <= number.max_value
+                and (value - number.min_value) % number.step == 0):
+            if key in ("washTime", "spinTime"):
+                return {**changes, "runTimeSwitch": 1}
+            return changes
+    raise ValueError("Unsupported laundry setting or step")

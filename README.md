@@ -12,6 +12,8 @@
 > **更名与升级说明（v2.0.0）**：本仓库已由原 `dkong5ssss/panasonic_smart_china_erv`（`Panasonic Smart China ERV`）正式更名并升级为 **`dkong5ssss/panasonic_smart_china`（`Panasonic Smart China`）**，从单一新风集成全面扩展为面向**中国大陆地区「松下智能家电」App 全品类家电**的统一 Home Assistant 集成。
 > **存量用户平滑升级**：集成 `domain`（`panasonic_smart_china`）及所有既有新风实体的 `unique_id` 完全保持不变，在 HACS 中直接更新即可，**无需删除重建**，自动化与历史数据全部保留；升级后可在集成「配置」中直接勾选同账号下的其他松下智能家电。
 
+**v2.2.0** · [洗烘迁移、批量设置空调、遥控器卡片与自动化示例](docs/2.2.md)。指定非关机模式可以启动空调。新功能请先手动验证，再接入自动化。
+
 ## 功能特性
 
 - **同一账号一条集成**：登录一次松下智能家电（中国大陆版）账号，即可统一接入名下多品类松下家电，所有设备共享同一云端会话，避免多集成/多设备互相踢下线。
@@ -50,6 +52,7 @@
 | 机型 / 系列 | 子类型 | 接口 | 主要能力与实体 | 状态 |
 | --- | --- | --- | --- | --- |
 | FV-RB20VL1 / FV-JDBQVL2 等 | `Aircle-*` / `RB20VL1` | `ADevGetStatusInfoFV54BA1C` / `ADevSetStatusInfoFV54BA1C` | 照明 `light`（单字段开关不覆盖模式）、运行模式 `select`（待机/取暖/换气/凉干燥/热干燥）、按模式限定的定时 `select`（含连续 `0x23`）、故障 F 码与定时剩余时间 `sensor` | 🟡 协议已实现（等待实机反馈） |
+| FV-TB30KL1 | `TB30KL1` | 取暖、换气、凉/热干燥、待机、照明与定时 | 🧪 社区实测资料，待本版验证 |
 | FV-54BA1C | `54BA1C` / `FV-54BA1C` | `ADevGetStatusInfoFV54BA1C` / `ADevSetStatusInfoFV54BA1C` | 运行模式 `select`（待机/一键智能/取暖/强弱换气/强弱凉热干燥/24小时换气/除菌）、故障与定时剩余时间 `sensor` | ✅ 社区实机验证 |
 
 ### 3. 空气净化器与气候站（category `0810`、`0830`）
@@ -71,12 +74,14 @@
 | 机型 / 系列 | 子类型 | 接口与主要实体 | 状态 |
 | --- | --- | --- | --- |
 | 风管机 / 家用多联机（CZ-RD501DW2 等） | 默认 `0900` | `ACDevGetStatusInfoAW` / `ACDevSetStatusInfoAW`：`climate`（开关、制冷/制热/除湿/自动、16–30℃ 设温、风速与静音）、回风/室外温度与湿度/故障码 `sensor`、纳诺怡与节能 `switch` | ✅ 社区实机验证 |
-| 2024 分体空调（挂机/柜机） | `AirconCommon*` | 读 `ACDevGetStatusInfoAW` / 写 `ACDevSetStatusNewProtocol`：`climate`（含送风模式、0.5℃ 步进、20–100%/自动风速）、垂直/水平扫风与场景 `select`、强智冷与强智暖（实验性，可开机并切换冷暖模式）/自清洁/柔湿制冷/辅热/灯光/UVC 等 `switch`、新风/故障/滤网 `binary_sensor`、回风温度与故障码 `sensor` | ✅ 社区实机验证 |
+| 家用壁挂机 | `AirconWH-2022-02` | 分体空调协议、动态温标、风向与批量设置，不继承未确认的周定时等能力 | 🟡 待本版实测 |
+| 2024 分体空调（挂机/柜机） | `AirconCommon*` | 读 `ACDevGetStatusInfoAW` / 写 `ACDevSetStatusNewProtocol`：`climate`（含送风模式、按设备 0.5/1℃ 步进、20–100%/自动风速）、垂直/水平扫风与场景 `select`、强智冷与强智暖（实验性，可开机并切换冷暖模式）/自清洁/柔湿制冷/辅热/灯光/UVC 等 `switch`、新风/故障/滤网 `binary_sensor`、回风温度与故障码 `sensor` | ✅ 社区实机验证 |
 
 ### 6. 冰箱（category `0100`）
 
 | 机型 / 系列 | 子类型 | 接口与主要实体 | 状态 |
 | --- | --- | --- | --- |
+| Fridge-11 | `Fridge-11` | 冷藏 1～7℃、冷冻 -25～-17℃、变温 -18～5℃，假日、速冻和制冰控制 | 🟡 官方控制页核对，待本版实测 |
 | W472 / Fridge-42 / Fridge-43 / Fridge-55 / NR-W461BF-TC 等 | `Fridge-*` / 默认 `0100` | `FDevGetStatusInfo` / `FDevSetStatusInfo`：各温区实时温度与设定 `sensor`、冷藏/冷冻/变温室目标温度 `number`（变温室受档位与冷冻室下限约束）、变温室保鲜档位 `select`、纳诺怡/快冷/速冻/自动制冰/制冰清洁/智能控湿/节能导航 `switch`、各舱门与温度/缺水报警 `binary_sensor`（按机型实际返回字段动态创建） | ✅ 社区实机验证 |
 
 ### 7. 洗衣机、烘护干衣机与智能投放旋钮（category `0600`、`0610`、`0630`）
@@ -101,6 +106,8 @@
 4. 重启 Home Assistant。
 
 ## 配置说明
+
+洗烘扩展：`0600/32` 增加水温、水位、转速、洗涤/脱水时间、漂洗次数及烘干类型；`0610/29` 增加烘干类型和时间。只为设备上报的字段创建对应实体，新增写入仍待各程序实测。
 
 1. 进入「设置 → 设备与服务 → 添加集成」，搜索 **Panasonic Smart China**。
 2. 输入松下智能家电 App（中国大陆版）账号的手机号与密码。
@@ -173,6 +180,7 @@ tests/                # 全品类 Mock 单元测试与兼容性回归测试
 - [Sugsss/panasonic_smart_china_ha](https://github.com/Sugsss/panasonic_smart_china_ha) 与 [YUAN121300/panasonic_smart_china_Aircle](https://github.com/YUAN121300/panasonic_smart_china_Aircle)（`0820` 浴霸协议与 FV-54BA1C 实机验证）
 - [lxg20082008/panasonic_smart_china_laundry](https://github.com/lxg20082008/panasonic_smart_china_laundry) 与 `briansun92`（`0600`/`0610` 洗烘及 `0630` 投放旋钮实机抓包）
 - [nichwang88/panasonic_smart_china](https://github.com/nichwang88/panasonic_smart_china) 与 [zz23/panasonic_smart_china_ac](https://github.com/zz23/panasonic_smart_china_ac)（冰箱与空调协议参考）
+- [chisaato](https://github.com/chisaato/panasonic_smart_china)（AirconWH、批量设置、设备锁与遥控器交互参考）、[delichik](https://github.com/delichik/panasonic_smart_china)（Fridge-11 适配线索）及 [CoolBuff](https://github.com/mcdona1d/panasonic_smart_china/issues/20)（TB30KL1 实测参数）
 - 本仓库所有提交 Issue、PR 与实机日志的社区成员（`@rex-zsd`、`@cuichaobaobao`、`@jimmy-tsui`、`@harrygreenlxgzx-lgtm` 等）
 
 ## 注意事项与免责声明

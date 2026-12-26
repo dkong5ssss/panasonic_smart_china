@@ -56,7 +56,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         for coordinator in account.coordinators.values():
             timer_key = (coordinator.device_id, "weekly_timer_enabled")
             if (timer_key not in added
-                    and coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900):
+                    and coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900
+                    and not getattr(coordinator, "is_aircon_wh", False)):
                 added.add(timer_key)
                 entities.append(PanasonicTimerMasterSwitch(coordinator))
             holiday_key = (coordinator.device_id, "holiday")
@@ -185,6 +186,10 @@ class PanasonicDeclarativeSwitch(CoordinatorEntity, SwitchEntity):
                     return False
             except (TypeError, ValueError):
                 return False
+        if self.coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900 and self._spec.key == "elecHeat":
+            status = self.coordinator.data or {}
+            return (str(status.get("runStatus")) == "48" and str(status.get("runMode")) == "67"
+                    and str(status.get("elecHeatEx")) == "1")
         if self._is_boost:
             return self.is_on is not None
         return True

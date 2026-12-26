@@ -7,6 +7,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import get_account
 from .const import ERV_CATEGORIES
+from .protocols import laundry
 
 
 def _should_add_select(coordinator, config: dict) -> bool:
@@ -133,6 +134,8 @@ class PanasonicERVFieldSelect(CoordinatorEntity, SelectEntity):
             and self.coordinator.supports_control_field(self._field)
         ):
             return False
+        if self._require_remote_key and self._field in laundry.SETTING_KEYS:
+            return laundry.can_adjust(self.coordinator.data or {}, self._field)
         if self._require_remote_key:
             raw_remote = self.coordinator.field_value(self._require_remote_key)
             try:

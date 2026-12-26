@@ -350,7 +350,7 @@ AC_SPLIT_CLIMATE_SPEC = ClimateSpec(
     temp_step_by_value={0: 1.0, 1: 0.5},
 )
 
-AC_SPLIT_EXTRA_SELECTS = (
+AC_SPLIT_EXTRA_SELECTS: tuple[dict, ...] = (
     {
         "field": "portraitWindSet",
         "options": {
@@ -511,3 +511,84 @@ AC_SENSOR_KEYS_BY_SUBTYPE = {
     DEVICE_SUBTYPE_AC_DUCTED_0900: (),
     DEVICE_SUBTYPE_AC_SPLIT_0900: (),
 }
+
+WH_ID = "AIRCONWH-2022-02"
+WH_CONTROL_FIELDS = ("runStatus", "runMode", "setTemperature", "windSet", "buzzer",
+                     "portraitWindSet", "orientationWindSet", "elecHeat")
+
+
+def wh_temp_type(status: dict) -> int | None:
+    """AirconWH uses two non-overlapping wire ranges (official home chunk)."""
+    try:
+        raw = int(str(status.get("setTemperature")))
+    except ValueError:
+        return None
+    inferred = 0 if 16 <= raw <= 30 else 1 if 32 <= raw <= 60 else None
+    if "tempType" in status and str(status["tempType"]) != str(inferred):
+        return None
+    return inferred
+
+
+PRESET_KEYS = {"hvac_mode", "fan_mode", "temperature", "vertical", "horizontal", "elec_heat"}
+
+
+def heat_guard(status: dict, changes: dict) -> dict:
+    """Never enable electric heat implicitly, including when a stale bit is echoed."""
+    supported = str(status.get("elecHeatEx")) == "1"
+    heating = (str(changes.get("runMode", status.get("runMode"))) == "67"
+               and str(changes.get("runStatus", status.get("runStatus"))) == "48")
+    if "elecHeat" in changes:
+        if not supported or (changes["elecHeat"] and not heating):
+            raise ValueError("Electric heat requires an operating, supported AC in heat mode")
+    elif supported and str(status.get("elecHeat")) == "1" and (
+        not heating or str(status.get("runMode")) != "67" or str(status.get("runStatus")) != "48"
+    ):
+        return {**changes, "elecHeat": 0}
+    return changes
+
+
+def preset_changes(status: dict, options: dict) -> dict:
+    """Translate one HA action. Never infer power-on from a partial preset."""
+    if not options or options.keys() - PRESET_KEYS:
+        raise ValueError("Supply one or more supported settings")
+    if str(status.get("runStatus")) not in ("48", "49") or str(status.get("runMode")) not in {
+            str(value) for value in AC_SPLIT_HVAC_TO_WIRE.values()}:
+        raise ValueError("AC status incomplete")
+    changes = {"buzzer": 65}
+    mode = options.get("hvac_mode")
+    if mode == "off":
+        if len(options) != 1:
+            raise ValueError("Power off must be sent alone")
+        changes["runStatus"] = 49
+    elif mode is not None:
+        if mode not in AC_SPLIT_HVAC_TO_WIRE:
+            raise ValueError("Invalid AC mode")
+        changes.update(runStatus=48, runMode=AC_SPLIT_HVAC_TO_WIRE[mode])
+    elif str(status["runStatus"]) != "48":
+        raise ValueError("Select a mode to power on")
+    if "temperature" in options:
+        temp = options["temperature"]
+        scale = {"0": 1, "1": 2}.get(str(status.get("tempType", 1)))
+        if (not scale or type(temp) not in (float, int) or not 16 <= temp <= 30
+                or temp * scale != int(temp * scale)):
+            raise ValueError("Temperature outside supported range or step")
+        changes["setTemperature"] = int(temp * scale)
+    if "fan_mode" in options:
+        if options["fan_mode"] not in AC_SPLIT_FAN_TO_WIRE:
+            raise ValueError("Unsupported fan mode")
+        changes["windSet"] = AC_SPLIT_FAN_TO_WIRE[options["fan_mode"]]
+    for name, spec in zip(("vertical", "horizontal"), AC_SPLIT_EXTRA_SELECTS[:2]):
+        if name not in options:
+            continue
+        field = spec["field"]
+        choice = {label: wire for wire, label in spec["options"].items()}
+        if (str(status.get(field)) not in {str(k) for k in spec["options"]}
+                or options[name] not in choice
+                or (name == "horizontal" and str(status.get("leftType")) != "1")):
+            raise ValueError("Unsupported wind direction")
+        changes[field] = choice[options[name]]
+    if "elec_heat" in options:
+        if type(options["elec_heat"]) is not bool:
+            raise ValueError("Expected a boolean")
+        changes["elecHeat"] = int(options["elec_heat"])
+    return heat_guard(status, changes)

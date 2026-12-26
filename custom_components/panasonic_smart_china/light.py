@@ -7,7 +7,7 @@ from homeassistant.components.light import ColorMode, LightEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import get_account
-from .const import DEVICE_SUBTYPE_LD6C, DEVICE_SUBTYPE_YUBA, DEVICE_SUBTYPE_YUBA_JDBQVL2
+from .const import DEVICE_SUBTYPE_YUBA_TB30KL1, DEVICE_SUBTYPE_LD6C, DEVICE_SUBTYPE_YUBA, DEVICE_SUBTYPE_YUBA_JDBQVL2
 
 BREATH_LIGHT_FIELD = "breathLight"
 YUBA_LIGHT_FIELD = "lightSet"
@@ -29,6 +29,8 @@ def _light_value(coordinator) -> int | None:
 
 
 def _yuba_light_value(coordinator) -> int | None:
+    if coordinator.device_subtype == DEVICE_SUBTYPE_YUBA_TB30KL1:
+        return {"0": 0, "2": 1}.get(str(coordinator.field_value(YUBA_LIGHT_FIELD)))
     if coordinator.device_subtype == DEVICE_SUBTYPE_YUBA_JDBQVL2:
         raw = coordinator.field_value(YUBA_LIGHT_FIELD)
         # On FV-JDBQVL2 (and sibling 0820 models such as FV-TB30KL1), physical
@@ -64,7 +66,7 @@ def _supports_breath_light(coordinator) -> bool:
 
 def _supports_yuba_light(coordinator) -> bool:
     return (
-        coordinator.device_subtype in (DEVICE_SUBTYPE_YUBA, DEVICE_SUBTYPE_YUBA_JDBQVL2)
+        coordinator.device_subtype in (DEVICE_SUBTYPE_YUBA, DEVICE_SUBTYPE_YUBA_JDBQVL2, DEVICE_SUBTYPE_YUBA_TB30KL1)
         and coordinator.supports_control_field(YUBA_LIGHT_FIELD)
         and _yuba_light_value(coordinator) is not None
     )
@@ -149,7 +151,8 @@ class PanasonicYubaLight(CoordinatorEntity, LightEntity):
         return None if value is None else value == 1
 
     async def async_turn_on(self, **kwargs) -> None:
-        await self.coordinator.async_set_field(YUBA_LIGHT_FIELD, 1)
+        value = 2 if self.coordinator.device_subtype == DEVICE_SUBTYPE_YUBA_TB30KL1 else 1
+        await self.coordinator.async_set_field(YUBA_LIGHT_FIELD, value)
 
     async def async_turn_off(self, **kwargs) -> None:
         await self.coordinator.async_set_field(YUBA_LIGHT_FIELD, 0)

@@ -64,5 +64,37 @@
         "name": "Panasonic Fan"
       }
     }
+  },
+  "services": {
+    "apply_preset": {
+      "name": "Apply AC preset",
+      "description": "Apply split AC settings together. Send power off separately.",
+      "fields": {
+        "hvac_mode": {
+          "name": "HVAC mode",
+          "description": "Selecting an active mode powers on the AC."
+        },
+        "temperature": {
+          "name": "Target temperature (°C)",
+          "description": "16–30 °C in supported steps."
+        },
+        "fan_mode": {
+          "name": "Fan speed",
+          "description": "Set fan speed."
+        },
+        "vertical": {
+          "name": "Vertical direction",
+          "description": "Requires vertical control."
+        },
+        "horizontal": {
+          "name": "Horizontal direction",
+          "description": "Requires horizontal control."
+        },
+        "elec_heat": {
+          "name": "Electric heat",
+          "description": "Only available while heating."
+        }
+      }
+    }
   }
 }

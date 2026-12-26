@@ -6,6 +6,7 @@ from homeassistant.const import UnitOfTemperature
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import get_account
+from .protocols import laundry
 
 _DEVICE_CLASS_MAP = {
     "temperature": NumberDeviceClass.TEMPERATURE,
@@ -91,6 +92,8 @@ class PanasonicDeclarativeNumber(CoordinatorEntity, NumberEntity):
             and self.coordinator.supports_control_field(self._spec.key)
         ):
             return False
+        if self._spec.key in laundry.SETTING_KEYS:
+            return laundry.can_adjust(self.coordinator.data or {}, self._spec.key)
         if self._spec.extra_mode_key:
             raw_mode = self.coordinator.field_value(self._spec.extra_mode_key)
             try:
@@ -114,5 +117,9 @@ class PanasonicDeclarativeNumber(CoordinatorEntity, NumberEntity):
         return round(numeric * self._spec.scale, 2)
 
     async def async_set_native_value(self, value: float) -> None:
+        if not self.available or not self.native_min_value <= value <= self._spec.max_value:
+            raise ValueError("Number unavailable or outside limits")
+        if (value - self._spec.min_value) % self._spec.step:
+            raise ValueError("Invalid step")
         wire_value = int(round(value / self._spec.scale))
         await self.coordinator.async_set_field(self._spec.key, wire_value)

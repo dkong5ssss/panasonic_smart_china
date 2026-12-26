@@ -1,0 +1,32 @@
+apply_preset:
+  target:
+    entity:
+      domain: climate
+      integration: panasonic_smart_china
+  fields:
+    hvac_mode:
+      selector:
+        select:
+          options: ["off", "auto", "cool", "heat", "dry", "fan_only"]
+    temperature:
+      selector:
+        number:
+          min: 16
+          max: 30
+          step: 0.5
+          unit_of_measurement: °C
+    fan_mode:
+      selector:
+        select:
+          options: ["auto", "20%", "40%", "60%", "80%", "100%"]
+    vertical:
+      selector:
+        select:
+          options: ["方向1", "方向2", "方向3", "方向4", "方向5", "自动"]
+    horizontal:
+      selector:
+        select:
+          options: ["最左", "偏左", "正对", "偏右", "最右", "自动"]
+    elec_heat:
+      selector:
+        boolean:

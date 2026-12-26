@@ -3,6 +3,7 @@ from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 
+from . import preset
 from .account import (
     PanasonicAccount,
     async_absorb_unmerged_entries,
@@ -29,6 +30,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up the integration."""
+    preset.register(hass)
     hass.data.setdefault(DOMAIN, {})
     return True
 
