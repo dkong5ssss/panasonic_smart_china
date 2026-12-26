@@ -14,6 +14,7 @@ from .base import (
     API_BASE,
     CATEGORY_FRIDGE,
     VERIFICATION_LIVE,
+    VERIFICATION_PROTOCOL,
     DeclarativeBinarySensorSpec,
     DeclarativeNumberSpec,
     DeclarativeSensorSpec,
@@ -226,6 +227,69 @@ FRIDGE_PROTOCOLS = {
     },
 }
 
+# 0100/Fridge-11: temp_set.js, fridge_func_set.js and common.js#getSendAllStatus.
+DEVICE_SUBTYPE_FRIDGE_11 = "FRIDGE_11"
+_FRIDGE_11_BEAN = tuple(
+    "PCTempSet FCTempSet SCS1TempSet SCS2TempSet SCB1TempSet SCB2TempSet "
+    "quickFreeze vacation quickicing icingStop icingDeice ecoNaviSet freshFrozen "
+    "nanoe zhencaiSet silver preservation RAModeCur SAModeCur".split()
+)
+_FRIDGE_11_NUMBERS = tuple(
+    DeclarativeNumberSpec(key, label + "设定温度", suffix, lo, hi, unit="°C",
+                          device_class="temperature", extra_mode_key=block)
+    for key, label, suffix, lo, hi, block in (
+        ("PCTempSet", "冷藏室", "pc_temp_set", 1, 7, "vacation"),
+        ("FCTempSet", "冷冻室", "fc_temp_set", -25, -17, None),
+        ("SCB1TempSet", "变温室", "scb1_temp_set", -18, 5, None),
+    )
+)
+FRIDGE_PROTOCOLS[DEVICE_SUBTYPE_FRIDGE_11] = {
+    **FRIDGE_PROTOCOLS[DEVICE_SUBTYPE_FRIDGE_0100],
+    "label": "Fridge-11", "verification": VERIFICATION_PROTOCOL,
+    "dev_sub_type_prefixes": ("FRIDGE-11",), "exact_sub_type": True,
+    "pin_by_dev_sub_type": True, "status_request_id": 100,
+    "control_params": {},
+    "control_bean_keys": _FRIDGE_11_BEAN,
+    "safe_control_keys": ("PCTempSet", "FCTempSet", "SCB1TempSet", "quickFreeze",
+                          "vacation", "quickicing", "icingStop", "icingDeice"),
+    "extra_selects": (), "declarative_numbers": _FRIDGE_11_NUMBERS,
+    "declarative_switches": (
+        *(s for s in FRIDGE_SWITCHES if s.key in ("quickFreeze", "icingDeice")),
+        DeclarativeSwitchSpec("vacation", "假日模式", "vacation"),
+        DeclarativeSwitchSpec("quickicing", "快速制冰", "quick_icing"),
+        DeclarativeSwitchSpec("icingStop", "停止制冰", "icing_stop"),
+    ),
+    "referer_template": "https://app.psmartcloud.com/ca/cn/0100/Fridge-11/index.html",
+}
+
 FRIDGE_SENSOR_KEYS_BY_SUBTYPE = {
+    DEVICE_SUBTYPE_FRIDGE_11: (),
     DEVICE_SUBTYPE_FRIDGE_0100: (),
 }
+
+def fridge11_changes(status: dict, changes: dict) -> dict:
+    """Validate one action against live state, not previous optimistic writes."""
+    if any(str(status.get(k)) in {"None", "", "127", "255", "65535"} for k in _FRIDGE_11_BEAN):
+        raise ValueError("Fridge-11 requires a complete, current settings snapshot")
+    flags = {"quickFreeze", "vacation", "quickicing", "icingStop", "icingDeice"}
+    if len(changes) != 1 or any(str(status.get(k)) not in ("0", "1") for k in flags):
+        raise ValueError("Incomplete Fridge-11 mode state")
+    key, target = next(iter(changes.items()))
+    if key in flags and target not in (0, 1):
+        raise ValueError("Invalid Fridge-11 switch state")
+    for zone in _FRIDGE_11_NUMBERS:
+        value = changes.get(zone.key, status.get(zone.key))
+        if not zone.min_value <= int(str(value)) <= zone.max_value:
+            raise ValueError("Fridge-11 temperature outside zone limits")
+    vacation = int(status["vacation"])
+    if key == "PCTempSet" and vacation:
+        raise ValueError("Refrigerator temperature locked during vacation")
+    ice = {"quickicing", "icingStop", "icingDeice"}
+    if key in ice:
+        if int(status["icingDeice"]) or str(status.get("iceDetection")) != "0":
+            raise ValueError("Ice maker busy or state unknown")
+        if vacation and ((key == "quickicing" and target) or (key == "icingStop" and not target)):
+            raise ValueError("Ice setting conflicts with vacation")
+        if target:
+            return {mode: int(mode == key) for mode in ice}
+    return changes

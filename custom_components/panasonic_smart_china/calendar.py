@@ -23,7 +23,8 @@ from .protocols import ac
 async def async_setup_entry(hass, entry, async_add_entities):
     account = get_account(hass, entry)
     entities = [PanasonicWeeklyCalendar(c) for c in account.coordinators.values()
-                if c.device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900]
+                if c.device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900
+                and not getattr(c, "is_aircon_wh", False)]
     if entities:
         async_add_entities(entities)
 

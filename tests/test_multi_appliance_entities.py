@@ -977,5 +977,131 @@ class PurifierAndCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class CommunityAdapterTests(unittest.IsolatedAsyncioTestCase):
+    def initialized_device(self, device_id, subtype, sub_id):
+        cfg = {const.CONF_TOKEN: "mock", const.CONF_DEVICE_SUBTYPE: subtype,
+               const.CONF_DEV_SUB_TYPE_ID: sub_id}
+        entry = SimpleNamespace(data={const.CONF_DEVICES: {device_id: cfg}})
+        return coordinator_mod.PanasonicDeviceCoordinator(
+            MagicMock(), entry, FakeAccount(), device_id, cfg
+        )
+
+    async def test_missing_operating_status_fails_closed(self):
+        d = self.initialized_device("AABBCCDDEEFF_0600_03-03", "WASHER_0600", "32")
+        d._request_status = AsyncMock(return_value={"results": {
+            "remoteStatus": 1, "runingStage": 1, "program": 1, "washTime": 30,
+        }})
+        with patch.object(d, "_get_clientsession") as session, self.assertRaises(ValueError):
+            await d.async_send_command({"washTime": 20})
+        session.assert_not_called()
+        self.assertNotIn("runingStatus", d.data)
+
+    async def test_poll_crossing_wh_write(self):
+        import asyncio
+        d = self.initialized_device("AABBCCDDEEFF_0900_02", "AC_DUCTED_0900", "AirconWH-2022-02")
+        self.assertNotIn("highCool", d._safe_control_keys)
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def read(protocol):
+            if not started.is_set():
+                started.set()
+                await resume.wait()
+            return {"results": {"runStatus": 48, "runMode": 66, "windSet": 65,
+                                "setTemperature": 24, "scene": 65, "elecHeat": 1}}
+
+        d._request_status = read
+        d.async_set_updated_data = MagicMock()
+        client = MagicMock()
+        client.post = AsyncMock()
+        client.post.return_value.json = AsyncMock(return_value={"results": {"todoId": 1}})
+        async with asyncio.timeout(3):
+            poll = asyncio.create_task(d._async_update_data())
+            await started.wait()
+            with patch.object(d, "_get_clientsession", return_value=client):
+                await d.async_send_command({"windSet": 50}, refresh=False)
+            resume.set()
+            self.assertEqual((await poll)["windSet"], 50)
+        client.post.assert_awaited_once()
+        params = client.post.await_args_list[0].kwargs["json"]["params"]
+        self.assertNotIn("elecHeat", params)
+        self.assertNotIn("scene", params)
+
+    async def test_register_native_entity_action(self):
+        from datetime import timedelta
+        import logging
+        from homeassistant.core import HomeAssistant
+        from homeassistant.helpers import entity_platform, service
+        import voluptuous as vol
+
+        hass = HomeAssistant(".")
+        action = climate.preset
+        if hasattr(service, "async_register_platform_entity_service"):
+            action.register(hass)
+        else:
+            platform = entity_platform.EntityPlatform(
+                hass=hass, logger=logging.getLogger(__name__), domain="climate",
+                platform_name=const.DOMAIN, platform=None, scan_interval=timedelta(seconds=30),
+                entity_namespace=None,
+            )
+            token = entity_platform.current_platform.set(platform)
+            try:
+                action.register_legacy()
+            finally:
+                entity_platform.current_platform.reset(token)
+        self.assertTrue(hass.services.has_service(const.DOMAIN, "apply_preset"))
+        with self.assertRaises(vol.Invalid):
+            await hass.services.async_call(const.DOMAIN, "apply_preset", {
+                "entity_id": "climate.example", "temperature": 100,
+            }, blocking=True)
+
+    async def test_tb30_light_and_ventilation(self):
+        d = make_coordinator("YUBA_TB30KL1", "AABBCCDDEEFF_0820_Aircle-05-07", "TB30KL1",
+                             data={"lightSet": 2, "remAirHighTimeSet": 12})
+        self.assertEqual(d._pinned_subtype(), "YUBA_TB30KL1")
+        lamp = light.PanasonicYubaLight(d)
+        self.assertTrue(lamp.is_on)
+        session = MagicMock()
+        session.post = AsyncMock()
+        session.post.return_value.json = AsyncMock(return_value={"results": {"todoId": 1}})
+        with patch.object(d, "_get_clientsession", return_value=session), \
+                patch.object(coordinator_mod.asyncio, "sleep", AsyncMock()):
+            await lamp.async_turn_on()
+            await d.async_set_run_mode(d._run_mode_to_option[6])
+        first, second = session.post.await_args_list
+        self.assertEqual(first.kwargs["json"]["params"]["lightSet"], 2)
+        self.assertEqual(first.kwargs["json"]["params"]["runningMode"], 255)
+        self.assertEqual(second.kwargs["json"]["params"], {
+            **d._control_params, "runningMode": 6, "timeSet": 12,
+        })
+
+    async def test_subtype_scoped_wash_controls(self):
+        for subtype, expected in (("32", 1), ("320", 0)):
+            d = make_coordinator("WASHER_0600", "AABBCCDDEEFF_0600_03-03", subtype,
+                                 data={"remoteStatus": 1, "runingStage": 1, "runingStatus": 0,
+                                       "rinseTime": 2, "program": 1})
+            numbers = []
+            await number.async_setup_entry(SimpleNamespace(coordinators={d.device_id: d}),
+                                           FakeEntry(), numbers.extend)
+            self.assertEqual(len(numbers), expected)
+            if expected:
+                self.assertTrue(numbers[0].available)
+                d.data["remoteStatus"] = 0
+                self.assertFalse(numbers[0].available)
+
+    async def test_wh_migrates_ducted_and_has_no_weekly_timer(self):
+        d = make_coordinator("AC_DUCTED_0900", "AABBCCDDEEFF_0900_02", "AirconWH-2022-02")
+        self.assertEqual(d._pinned_subtype(), "AC_SPLIT_0900")
+        d._request_status = AsyncMock(return_value={"results": {
+            "runStatus": 48, "runMode": 66, "setTemperature": 25, "windSet": 65,
+        }})
+        await d._fetch_status()
+        self.assertEqual(d.device_subtype, "AC_SPLIT_0900")
+        self.assertEqual(climate.PanasonicClimateEntity(d).target_temperature, 25)
+        switches = []
+        await switch.async_setup_entry(SimpleNamespace(coordinators={d.device_id: d}),
+                                       FakeEntry(), switches.extend)
+        self.assertFalse(any(s.unique_id.endswith("weekly_timer_enabled") for s in switches))
+
+
 if __name__ == "__main__":
     unittest.main()

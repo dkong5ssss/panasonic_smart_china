@@ -43,8 +43,9 @@ from .const import (
     protocols_for_category,
 )
 from .protocols.base import VERIFICATION_LIVE, VERIFICATION_PROTOCOL, VERIFICATION_EXPERIMENTAL
-from .protocols import ac, double_laundry
+from .protocols import ac, double_laundry, fridge, laundry
 from .tls import psmartcloud_fingerprint
+from .write_guard import serialized
 
 _LOGGER = logging.getLogger(__name__)
 _ORIG_GET_CLIENTSESSION = async_get_clientsession
@@ -152,6 +153,14 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                         device_subtype = DEVICE_SUBTYPE_UNSUPPORTED
                         protocol = _UNSUPPORTED_PROTOCOL
 
+        if self.is_aircon_wh and device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            # Never expose unverified weekly, sleep, scene or boost writes here.
+            protocol = {**protocol, "verification": VERIFICATION_PROTOCOL,
+                        "extra_selects": ac.AC_SPLIT_EXTRA_SELECTS[:2],
+                        "control_bean_keys": ac.WH_CONTROL_FIELDS,
+                        "safe_control_keys": ac.WH_CONTROL_FIELDS,
+                        "declarative_switches": tuple(s for s in ac.AC_SPLIT_SWITCHES
+                                                      if s.key == "elecHeat")}
         self._protocol = protocol
         self._device_subtype = device_subtype
         self._default_params = protocol["default_params"]
@@ -185,6 +194,9 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         self._standby_run_mode = protocol.get("standby_run_mode", 0)
         self._default_on_run_mode = protocol.get("default_on_run_mode")
         self._extra_selects = tuple(protocol.get("extra_selects", ()))
+        if device_subtype in laundry.SETTINGS_SUBTYPES and not self._has_laundry_settings:
+            self._extra_selects = tuple(s for s in self._extra_selects
+                                        if s["field"] not in laundry.SETTING_KEYS)
         self._status_request_id = protocol.get("status_request_id", 2)
         self._status_ui_version = protocol.get("status_ui_version")
         self._set_request_id = protocol.get("set_request_id", 0)
@@ -369,7 +381,14 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         return tuple(self._protocol.get("declarative_switches", ()))
 
     @property
+    def _has_laundry_settings(self) -> bool:
+        return (self._device_subtype in laundry.SETTINGS_SUBTYPES
+                and str(self._dev_sub_type_id) == laundry.SETTINGS_SUBTYPES[self._device_subtype])
+
+    @property
     def declarative_numbers(self) -> tuple:
+        if self._device_subtype in laundry.SETTINGS_SUBTYPES and not self._has_laundry_settings:
+            return ()
         return tuple(self._protocol.get("declarative_numbers", ()))
 
     @property
@@ -763,6 +782,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 self._timer_status = None
                 raise
 
+    @serialized
     async def async_set_split_sleep(self, enabled: bool) -> None:
         """Send sleep only after a fresh AirconCommon status read."""
         if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
@@ -775,6 +795,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             raise ValueError("Sleep requires a powered-on device with sleep capability and valid status")
         await self.async_send_command(changes, _split_sparse=True)
 
+    @serialized
     async def async_set_split_boost(self, target: str, enabled: bool) -> None:
         """Serialize the two boost switches, which share one wire bit."""
         async with self._boost_lock:
@@ -898,10 +919,19 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         if not prefixes:
             return True
         sub_type = str(self._dev_sub_type_id or "").upper()
+        if protocol.get("exact_sub_type"):
+            return sub_type.strip() in prefixes
         return any(sub_type.startswith(prefix) for prefix in prefixes)
+
+    @property
+    def is_aircon_wh(self) -> bool:
+        return (str(getattr(self, "_dev_sub_type_id", "")).strip().upper() == ac.WH_ID
+                and extract_device_category(self._device_id) == "0900")
 
     def _pinned_subtype(self) -> str | None:
         """Return the protocol pinned to this device's category + devSubTypeId."""
+        if self.is_aircon_wh:
+            return ac.DEVICE_SUBTYPE_AC_SPLIT_0900
         for subtype, protocol in SUPPORTED_PROTOCOLS.items():
             if (
                 protocol.get("pin_by_dev_sub_type")
@@ -911,6 +941,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 return subtype
         return None
 
+    @serialized
     async def _async_send_command_sequence(self, commands: list[dict]) -> None:
         for index, changes in enumerate(commands):
             await self.async_send_command(
@@ -963,6 +994,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             return merged
 
         seen_generation = self._account.generation
+        revision = getattr(self, "_write_revision", 0)
         pinned_subtype = self._pinned_subtype()
         if pinned_subtype:
             probe_order = [pinned_subtype]
@@ -1051,7 +1083,13 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
 
             merged = protocol["default_params"].copy()
             merged.update(results)
+            if subtype in (laundry.DEVICE_SUBTYPE_WASHER_0600, laundry.DEVICE_SUBTYPE_DRYER_0610):
+                laundry.normalize_status(merged)
             if subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+                if self.is_aircon_wh:
+                    merged["tempType"] = ac.wh_temp_type(results)
+                    if merged["tempType"] is None:
+                        merged.pop("setTemperature", None)
                 # Do not infer standby or cooling from defaults for boost actions.
                 for key in ("runStatus", "runMode"):
                     if key not in results:
@@ -1136,6 +1174,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 )
             return None
 
+        if revision != getattr(self, "_write_revision", 0):
+            return self._last_params  # poll started before a successful write
         _, _, _, _, _, detected_subtype, merged = max(candidates)
 
         if detected_subtype != self._device_subtype:
@@ -1335,6 +1375,12 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 normalized[key] = value
         return normalized
 
+    def _remember_route_cookie(self, response, generation: int) -> None:
+        """Reuse only the cloud route cookie on this device; never replace SSID."""
+        cookie = getattr(response, "cookies", {}).get("acw_tc")
+        if cookie and re.fullmatch(r"[A-Za-z0-9._=%+-]{1,512}", cookie.value):
+            self._route = (generation, asyncio.get_running_loop().time() + 300, cookie.value)
+
     async def _request_status_endpoint(self, protocol: dict):
         if protocol.get("status_identity_top_level"):
             payload: dict[str, Any] = {
@@ -1355,6 +1401,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         if protocol.get("status_ui_version") is not None:
             payload["uiVersion"] = protocol["status_ui_version"]
         session = self._get_clientsession()
+        generation = self._account.generation if self._device_subtype == fridge.DEVICE_SUBTYPE_FRIDGE_11 else None
         async with async_timeout.timeout(10):
             response = await session.post(
                 protocol["get_url"],
@@ -1364,10 +1411,19 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 ),
                 ssl=psmartcloud_fingerprint(),
             )
+            if generation is not None:
+                self._remember_route_cookie(response, generation)
             return await response.json()
 
     # --- Unified SET dispatcher ---------------------------------------------
 
+    async def async_apply_preset(self, options: dict) -> None:
+        """Apply one validated split AC preset to one fresh snapshot."""
+        if self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("Preset requires a split air conditioner")
+        await self.async_send_command({}, _preset=dict(options))
+
+    @serialized
     async def async_send_command(
         self,
         changes: dict,
@@ -1375,6 +1431,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         refresh: bool = True,
         _retried: bool = False,
         _split_sparse: bool = False,
+        _preset: dict | None = None,
     ) -> None:
         """Send a control request using the active protocol's payload contract."""
         if not self._url_set:
@@ -1385,6 +1442,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             )
             return
 
+        if _preset is not None and self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            raise ValueError("Cannot apply preset after a protocol change")
         seen_generation = self._account.generation
         internal_changes = dict(changes)
         if self._set_field_name_map:
@@ -1431,13 +1490,51 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         else:
             latest_params = None
             if self._merge_current_status_for_control:
+                initial_subtype = self._device_subtype
                 latest_params = await self._fetch_status()
+                if initial_subtype != self._device_subtype or not latest_params:
+                    raise ValueError("No fresh device snapshot; command cancelled")
+                if self._device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+                    if _preset is not None:
+                        allowed_changes = ac.preset_changes(latest_params, _preset)
+                    else:
+                        allowed_changes = ac.heat_guard(latest_params, allowed_changes)
+                    if self.is_aircon_wh:
+                        if latest_params.get("tempType") not in (0, 1):
+                            raise ValueError("AirconWH temperature scale not confirmed")
+                        scale = 1 + latest_params["tempType"]
+                        target = allowed_changes.get("setTemperature", latest_params["setTemperature"])
+                        if not 16 * scale <= int(target) <= 30 * scale:
+                            raise ValueError("AirconWH setpoint incompatible with current scale")
+                        allowed_changes["buzzer"] = 65
+                    internal_changes.update(allowed_changes)
 
+            if self._device_subtype in laundry.SETTINGS_SUBTYPES:
+                if not latest_params or str(latest_params.get("remoteStatus")) != "1":
+                    raise ValueError("Laundry remote control not confirmed")
+                if laundry.SETTING_KEYS.intersection(allowed_changes):
+                    if not self._has_laundry_settings:
+                        raise ValueError("Unsupported laundry subtype")
+                    allowed_changes = laundry.setting_changes(
+                        self._device_subtype, latest_params, allowed_changes
+                    )
+            if self._device_subtype == fridge.DEVICE_SUBTYPE_FRIDGE_11:
+                allowed_changes = fridge.fridge11_changes(latest_params or {}, allowed_changes)
+                internal_changes.update(allowed_changes)
             current_params = self._control_params.copy()
             if self._merge_current_status_for_control:
-                merged_status = dict(self._last_params)
-                if latest_params:
-                    merged_status.update(latest_params)
+                # Build the echo payload exclusively from this read. A stale
+                # command or a status-only action bit must not start a device.
+                merged_status = dict(latest_params or {})
+                if self._device_subtype in laundry.SETTINGS_SUBTYPES:
+                    merged_status.pop("startType", None)
+                    merged_status.pop("smartCloudProgram", None)
+                if self._device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+                    if str(merged_status.get("elecHeatEx")) != "1":
+                        merged_status.pop("elecHeat", None)
+                    if self.is_aircon_wh:
+                        merged_status = {k: v for k, v in merged_status.items()
+                                         if k in ac.WH_CONTROL_FIELDS}
                 # Copy matching keys from current device status
                 for key, val in merged_status.items():
                     if val is not None:
@@ -1446,10 +1543,12 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 for src, dst in self._status_to_set_snapshot_map.items():
                     if src in merged_status and merged_status[src] is not None:
                         current_params[dst] = merged_status[src]
-                # Apply cached write-only fields (e.g. laundry powerStatus)
-                for key, val in self.command_cache.items():
-                    if val is not None:
-                        current_params[key] = val
+                # Never replay startType, old program, fan or heater commands.
+                # Only BD158 powerStatus can be write-only.
+                if (self._device_subtype in laundry.SETTINGS_SUBTYPES
+                        and merged_status.get("powerStatus") is None
+                        and self.command_cache.get("powerStatus") in (0, 1)):
+                    current_params["powerStatus"] = self.command_cache["powerStatus"]
 
             current_params.update(allowed_changes)
             if not self._set_identity_top_level:
@@ -1520,8 +1619,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 )
                 if refreshed:
                     await self.async_send_command(
-                        internal_changes, refresh=refresh, _retried=True,
-                        _split_sparse=_split_sparse,
+                        changes, refresh=refresh, _retried=True,
+                        _split_sparse=_split_sparse, _preset=_preset,
                     )
                     return
             if error_code and error_code != "0":
@@ -1549,6 +1648,8 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         if _split_sparse and not refresh:
             # Power step only: do not display an unconfirmed startup.
             return
+        self._write_revision = getattr(self, "_write_revision", 0) + 1
+        self._poll_after = asyncio.get_running_loop().time() + min(2, COMMAND_REFRESH_DELAY)
         optimistic_params = self._default_params.copy()
         optimistic_params.update(self._last_params)
         optimistic_params.update(applied_internal_changes)
@@ -1560,6 +1661,10 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             await self.async_request_refresh()
 
     async def _async_update_data(self) -> dict:
+        # Ignore background polls while the cloud is settling. Explicit reads
+        # (e.g. confirmation of power-on) must always reach the device.
+        if asyncio.get_running_loop().time() < getattr(self, "_poll_after", 0):
+            return self._last_params
         try:
             data = await self._fetch_status()
         except Exception as exc:
@@ -1609,6 +1714,10 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             self._use_xtoken_header if use_xtoken is None else use_xtoken
         )
         headers = self._account.request_headers(use_xtoken=effective_xtoken)
+        route = getattr(self, "_route", None)
+        if (self._device_subtype == fridge.DEVICE_SUBTYPE_FRIDGE_11 and route
+                and route[0] == self._account.generation and asyncio.get_running_loop().time() < route[1]):
+            headers["Cookie"] += f"; acw_tc={route[2]}"
         if for_set and self._referer_template:
             dev_type = str(self._dev_sub_type_id or "CABINET").upper()
             headers["Referer"] = self._referer_template.format(

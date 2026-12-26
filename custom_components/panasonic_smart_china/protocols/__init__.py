@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from .ac import (
+    WH_ID,
     AC_DUCTED_CLIMATE_SPEC,
     AC_DUCTED_SAFE_CONTROL_KEYS,
     AC_PROTOCOLS,
@@ -59,6 +60,7 @@ from .erv import (
 )
 from .fridge import (
     DEVICE_SUBTYPE_FRIDGE_0100,
+    DEVICE_SUBTYPE_FRIDGE_11,
     FRIDGE_PROTOCOLS,
     FRIDGE_SAFE_CONTROL_KEYS,
     FRIDGE_SCB1_EXTRA_MODES,
@@ -103,6 +105,7 @@ from .yuba import (
     DEVICE_SUBTYPE_YUBA,
     DEVICE_SUBTYPE_YUBA_54BA1C,
     DEVICE_SUBTYPE_YUBA_JDBQVL2,
+    DEVICE_SUBTYPE_YUBA_TB30KL1,
     RUN_MODE_COOL_DRY,
     RUN_MODE_EXAIR,
     RUN_MODE_HEAT,
@@ -205,6 +208,8 @@ CATEGORY_DEFAULT_SUBTYPE: dict[str, str] = {
 # Explicit devSubTypeId prefix -> subtype map for non-ERV pinned models
 # (checked in declaration order inside the matching category bucket).
 NON_ERV_PREFIX_MAP: tuple[tuple[str, str, str], ...] = (
+    (CATEGORY_YUBA, "FV-TB30KL1", DEVICE_SUBTYPE_YUBA_TB30KL1),
+    (CATEGORY_YUBA, "TB30KL1", DEVICE_SUBTYPE_YUBA_TB30KL1),
     (CATEGORY_YUBA, "FV-54BA1C", DEVICE_SUBTYPE_YUBA_54BA1C),
     (CATEGORY_YUBA, "54BA1C", DEVICE_SUBTYPE_YUBA_54BA1C),
     (CATEGORY_YUBA, "FV-JDBQVL2", DEVICE_SUBTYPE_YUBA_JDBQVL2),
@@ -295,6 +300,11 @@ def detect_device_subtype(device_id: str, info: dict[str, Any] | None) -> str:
 
     allowed_subtypes = set(protocols_for_category(category)) if category else None
     sub_type_id = str((info or {}).get("devSubTypeId") or "").strip().upper()
+
+    if category == CATEGORY_AC and sub_type_id == WH_ID:
+        return DEVICE_SUBTYPE_AC_SPLIT_0900
+    if category == CATEGORY_FRIDGE and sub_type_id == "FRIDGE-11":
+        return DEVICE_SUBTYPE_FRIDGE_11
 
     # Numeric laundry IDs are exact: 400 must not route to 40.
     if double_laundry.matches(category, sub_type_id):

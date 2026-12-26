@@ -512,7 +512,30 @@ YUBA_PROTOCOLS = {
     },
 }
 
+# Community wire capture: mcdona1d/panasonic_smart_china#20 (CoolBuff).
+# Same sentinel bean as RB20, but both status and commands use small integers.
+DEVICE_SUBTYPE_YUBA_TB30KL1 = "YUBA_TB30KL1"
+_TB30_MODES = {0: RUN_MODE_STANDBY, 4: RUN_MODE_HEAT, 6: RUN_MODE_EXAIR,
+               8: RUN_MODE_COOL_DRY, 10: RUN_MODE_HEAT_DRY}
+YUBA_PROTOCOLS[DEVICE_SUBTYPE_YUBA_TB30KL1] = {
+    **YUBA_PROTOCOLS[DEVICE_SUBTYPE_YUBA],
+    "label": "YUBA-TB30KL1",
+    "verification": VERIFICATION_EXPERIMENTAL,
+    "dev_sub_type_prefixes": ("TB30KL1", "FV-TB30KL1"),
+    "run_mode_to_option": _TB30_MODES,
+    "option_to_run_mode": {v: k for k, v in _TB30_MODES.items()},
+    "default_on_run_mode": 6,
+    "status_request_id": 100,
+    "set_request_id": 52,
+    "referer_template": None,
+    "run_mode_time_fields": {4: "remWarmHighTimeSet", 6: "remAirHighTimeSet",
+                             8: "remCoolHighTimeSet", 10: "remHotHighTimeSet"},
+    "extra_selects": ({**YUBA_EXTRA_SELECTS[0], "options_by_field_value": None},),
+    "lights": (DeclarativeLightSpec("lightSet", "照明", "light", on_value=2),),
+}
+
 YUBA_SENSOR_KEYS_BY_SUBTYPE = {
+    DEVICE_SUBTYPE_YUBA_TB30KL1: (),
     DEVICE_SUBTYPE_YUBA: (),
     DEVICE_SUBTYPE_YUBA_54BA1C: (),
     DEVICE_SUBTYPE_YUBA_JDBQVL2: (),

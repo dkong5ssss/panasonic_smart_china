@@ -6,6 +6,10 @@ Home Assistant custom integration for mainland China **Panasonic Smart** ("松�
 
 > Renamed from `Panasonic Smart China ERV` (`dkong5ssss/panasonic_smart_china_erv`) in `v2.0.0`. The integration domain (`panasonic_smart_china`) and all existing entity `unique_id`s are unchanged — existing users can upgrade directly through HACS without reconfiguring.
 
+## 2.2.0
+
+New: scoped laundry controls (0600/32, 0610/29), AirconWH-2022-02, Fridge-11, experimental TB30KL1 and a split AC preset action with an optional dashboard card. Selecting an active mode can power on the AC. See the [upgrade guide](https://github.com/dkong5ssss/panasonic_smart_china/blob/main/docs/2.2.md) before migrating from the separate Laundry integration. New controls need hardware feedback.
+
 ## Supported Categories
 
 - **ERV / Fresh Air (`0800`, `0850`)**: `SmallERV`, `smallErvSec`, `MidERV`, `MidERV Dehumid`, `DCERV-03`, `NEWDCERV`, `LD5C`, `LD5C-X`, `LD6C`, `CABINET`, `ERV` (`ERV-01`), plus dynamic probing for unrecognized ERV models.

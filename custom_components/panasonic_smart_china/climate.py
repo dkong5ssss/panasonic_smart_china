@@ -10,21 +10,23 @@ silently skipped without deprecation warnings.
 """
 from __future__ import annotations
 
+import math
+
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
     HVACMode,
 )
-import math
-
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-CONF_EXTERNAL_TEMPERATURE_SENSOR = "external_temperature_sensor"
+from . import get_account, preset
+from .protocols import ac
 
-from . import get_account
+CONF_EXTERNAL_TEMPERATURE_SENSOR = "external_temperature_sensor"
 
 _STR_TO_HVAC = {
     "off": HVACMode.OFF,
@@ -45,6 +47,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         if coordinator.climate_spec is not None
     ]
     if entities:
+        preset.register_legacy()
         async_add_entities(entities)
 
 
@@ -78,6 +81,28 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
         if self._attr_fan_modes:
             features |= ClimateEntityFeature.FAN_MODE
         self._attr_supported_features = features
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        if self.coordinator.device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            return {}
+        status = self.coordinator.data or {}
+        supported = ["hvac_mode", "fan_mode", "temperature"]
+        if str(status.get("elecHeatEx")) == "1":
+            supported.append("elec_heat")
+        if str(status.get("portraitWindSet")) in {str(k) for k in ac.AC_SPLIT_EXTRA_SELECTS[0]["options"]}:
+            supported.append("vertical")
+        if (str(status.get("leftType")) == "1" and str(status.get("orientationWindSet"))
+                in {str(k) for k in ac.AC_SPLIT_EXTRA_SELECTS[1]["options"]}):
+            supported.append("horizontal")
+        return {"panasonic_preset_fields": supported, "panasonic_step_c": self.target_temperature_step}
+
+    async def async_apply_preset(self, **kwargs) -> None:
+        """Submit a single climate action rather than independent service calls."""
+        try:
+            await self.coordinator.async_apply_preset(kwargs)
+        except ValueError as exc:
+            raise HomeAssistantError(str(exc)) from exc
 
     def _int_field(self, key: str) -> int | None:
         raw = self.coordinator.field_value(key)

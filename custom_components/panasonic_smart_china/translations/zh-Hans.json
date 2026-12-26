@@ -64,5 +64,37 @@
         "name": "松下新风 / 净化"
       }
     }
+  },
+  "services": {
+    "apply_preset": {
+      "name": "批量设置空调",
+      "description": "一次设置分体空调。关机请单独发送。",
+      "fields": {
+        "hvac_mode": {
+          "name": "运行模式",
+          "description": "选择非关机模式会开机。"
+        },
+        "temperature": {
+          "name": "目标温度（℃）",
+          "description": "按设备步长设置 16–30°C。"
+        },
+        "fan_mode": {
+          "name": "风速",
+          "description": "设置风量。"
+        },
+        "vertical": {
+          "name": "垂直扫风",
+          "description": "需要上下调节能力。"
+        },
+        "horizontal": {
+          "name": "水平扫风",
+          "description": "需要左右调节能力。"
+        },
+        "elec_heat": {
+          "name": "电辅热",
+          "description": "仅制热运行时可开启。"
+        }
+      }
+    }
   }
 }
