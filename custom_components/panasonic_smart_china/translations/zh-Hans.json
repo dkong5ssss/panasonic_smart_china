@@ -63,6 +63,15 @@
       "panasonic_erv": {
         "name": "松下新风 / 净化"
       }
+    },
+    "binary_sensor": {
+      "water_lack": {
+        "name": "智能控湿缺水",
+        "state": {
+          "on": "请加水",
+          "off": "正常"
+        }
+      }
     }
   },
   "services": {

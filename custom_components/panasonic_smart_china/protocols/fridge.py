@@ -140,9 +140,9 @@ FRIDGE_NUMBERS = (
         floor_key="FCTempSet",
     ),
     DeclarativeNumberSpec(
-        key="SCS1TempSet",
-        name_suffix="变温室1设定温度",
-        unique_suffix="scs1_temp_set",
+        key="SCB2TempSet",
+        name_suffix="变温室2设定温度",
+        unique_suffix="scs1_temp_set",  # keep existing unique_id for backward compatibility
         min_value=-25,
         max_value=5,
         step=1,
@@ -170,8 +170,8 @@ FRIDGE_SENSORS = (
     DeclarativeSensorSpec("FCTempSet", "冷冻室设定", "fc_temp_set_val", device_class="temperature", unit="°C", invalid_values=frozenset({127, 255})),
     DeclarativeSensorSpec("SCB1TempCur", "变温室温度", "scb1_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
     DeclarativeSensorSpec("SCB2TempCur", "变温室2温度", "scb2_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
-    DeclarativeSensorSpec("SCS1TempCur", "变温室S1温度", "scs1_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
-    DeclarativeSensorSpec("SCS2TempCur", "变温室S2温度", "scs2_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("SCB1TempSet", "变温室设定", "scs1_temp_cur", device_class="temperature", unit="°C", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("SCB2TempSet", "变温室2设定", "scs2_temp_cur", device_class="temperature", unit="°C", invalid_values=frozenset({127, 255})),
     DeclarativeSensorSpec("bodyOperating", "运行状态", "body_operating", icon="mdi:fridge", invalid_values=frozenset({255})),
 )
 
@@ -188,7 +188,7 @@ FRIDGE_BINARY_SENSORS = (
     DeclarativeBinarySensorSpec("PCTempCurAlarm", "冷藏室温度报警", "pc_temp_alarm", device_class="problem"),
     DeclarativeBinarySensorSpec("FCTempCurAlarm", "冷冻室温度报警", "fc_temp_alarm", device_class="problem"),
     DeclarativeBinarySensorSpec("SCB1TempCurAlarm", "变温室温度报警", "scb1_temp_alarm", device_class="problem"),
-    DeclarativeBinarySensorSpec("waterLack", "制冰缺水", "water_lack", device_class="problem"),
+    DeclarativeBinarySensorSpec("waterLack", "智能控湿缺水", "water_lack", device_class="problem", translation_key="water_lack"),
     DeclarativeBinarySensorSpec("bodyOffline", "设备离线", "body_offline", device_class="problem"),
 )
 

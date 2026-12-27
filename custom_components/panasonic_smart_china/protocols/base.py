@@ -104,6 +104,7 @@ class DeclarativeBinarySensorSpec:
     on_values: tuple[int, ...] = (1,)
     nonzero: bool = False
     require_present: bool = True
+    translation_key: str | None = None
 
 
 @dataclass(frozen=True)
