@@ -100,6 +100,14 @@ FRIDGE_EXTRA_SELECTS = (
         "name_suffix": "变温室档位",
         "icon": "mdi:fridge-variant",
     },
+    {
+        "field": "WCModeCur",
+        "options": {0: "蔬果保鲜", 1: "红酒珍藏"},
+        "require_present": True,
+        "suffix": "wc_mode",
+        "name_suffix": "冷藏区保鲜模式",
+        "icon": "mdi:fruit-grapes-outline",
+    },
 )
 
 FRIDGE_NUMBERS = (
