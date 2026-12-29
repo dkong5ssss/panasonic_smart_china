@@ -10,6 +10,8 @@ Sources:
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 from .base import (
     API_BASE,
     CATEGORY_FRIDGE,
@@ -100,14 +102,6 @@ FRIDGE_EXTRA_SELECTS = (
         "name_suffix": "变温室档位",
         "icon": "mdi:fridge-variant",
     },
-    {
-        "field": "WCModeCur",
-        "options": {0: "蔬果保鲜", 1: "红酒珍藏"},
-        "require_present": True,
-        "suffix": "wc_mode",
-        "name_suffix": "冷藏区保鲜模式",
-        "icon": "mdi:fruit-grapes-outline",
-    },
 )
 
 FRIDGE_NUMBERS = (
@@ -148,9 +142,9 @@ FRIDGE_NUMBERS = (
         floor_key="FCTempSet",
     ),
     DeclarativeNumberSpec(
-        key="SCB2TempSet",
-        name_suffix="变温室2设定温度",
-        unique_suffix="scs1_temp_set",  # keep existing unique_id for backward compatibility
+        key="SCS1TempSet",
+        name_suffix="变温室1设定温度",
+        unique_suffix="scs1_temp_set",
         min_value=-25,
         max_value=5,
         step=1,
@@ -178,8 +172,8 @@ FRIDGE_SENSORS = (
     DeclarativeSensorSpec("FCTempSet", "冷冻室设定", "fc_temp_set_val", device_class="temperature", unit="°C", invalid_values=frozenset({127, 255})),
     DeclarativeSensorSpec("SCB1TempCur", "变温室温度", "scb1_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
     DeclarativeSensorSpec("SCB2TempCur", "变温室2温度", "scb2_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
-    DeclarativeSensorSpec("SCB1TempSet", "变温室设定", "scs1_temp_cur", device_class="temperature", unit="°C", invalid_values=frozenset({127, 255})),
-    DeclarativeSensorSpec("SCB2TempSet", "变温室2设定", "scs2_temp_cur", device_class="temperature", unit="°C", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("SCS1TempCur", "变温室S1温度", "scs1_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
+    DeclarativeSensorSpec("SCS2TempCur", "变温室S2温度", "scs2_temp_cur", device_class="temperature", unit="°C", state_class="measurement", invalid_values=frozenset({127, 255})),
     DeclarativeSensorSpec("bodyOperating", "运行状态", "body_operating", icon="mdi:fridge", invalid_values=frozenset({255})),
 )
 
@@ -196,7 +190,7 @@ FRIDGE_BINARY_SENSORS = (
     DeclarativeBinarySensorSpec("PCTempCurAlarm", "冷藏室温度报警", "pc_temp_alarm", device_class="problem"),
     DeclarativeBinarySensorSpec("FCTempCurAlarm", "冷冻室温度报警", "fc_temp_alarm", device_class="problem"),
     DeclarativeBinarySensorSpec("SCB1TempCurAlarm", "变温室温度报警", "scb1_temp_alarm", device_class="problem"),
-    DeclarativeBinarySensorSpec("waterLack", "智能控湿缺水", "water_lack", device_class="problem", translation_key="water_lack"),
+    DeclarativeBinarySensorSpec("waterLack", "制冰缺水", "water_lack", device_class="problem"),
     DeclarativeBinarySensorSpec("bodyOffline", "设备离线", "body_offline", device_class="problem"),
 )
 
@@ -234,6 +228,89 @@ FRIDGE_PROTOCOLS = {
         "supports_holiday_switch": False,
     },
 }
+
+# Fridge-16: common.js#getSendAllStatus and temp_set.js use SCB (large)
+# compartments. Do not remap any existing SCS (small) entity to an SCB write.
+_FRIDGE_16_BEAN = tuple(
+    "PCTempSet FCTempSet SCS1TempSet SCS2TempSet SCB1TempSet SCB2TempSet "
+    "quickFreeze vacation quickicing icingStop icingDeice ecoNaviSet RAModeCur "
+    "SAModeCur silver preservation nanoe freshFrozen smartHumi autoIcing "
+    "WCModeCur SCB1ModeCur SCB2ModeCur zhencaiSet".split()
+)
+_FRIDGE_16_NUMBERS = (
+    replace(FRIDGE_NUMBERS[0], min_value=1),
+    replace(FRIDGE_NUMBERS[1], max_value=-17),
+    *(DeclarativeNumberSpec(
+        f"SCB{i}TempSet", f"变温室（{side}）设定温度", f"scb{i}_temp_set",
+        -25, 7, unit="°C", device_class="temperature", floor_key="FCTempSet",
+        extra_mode_key=f"SCB{i}ModeCur",
+    ) for i, side in ((1, "左"), (2, "右"))),
+)
+_FRIDGE_16_SELECTS = (
+    {
+        "field": "WCModeCur",
+        "options": {0: "蔬果保鲜", 1: "红酒珍藏"},
+        "require_present": True,
+        "suffix": "wc_mode",
+        "name_suffix": "冷藏区保鲜模式",
+        "icon": "mdi:fruit-grapes-outline",
+    },
+)
+FRIDGE_16: dict = {
+    **FRIDGE_PROTOCOLS[DEVICE_SUBTYPE_FRIDGE_0100],
+    "label": "Fridge-16", "verification": VERIFICATION_PROTOCOL,
+    "control_bean_keys": _FRIDGE_16_BEAN,
+    "safe_control_keys": tuple(n.key for n in _FRIDGE_16_NUMBERS) + (
+        "WCModeCur", "nanoe", "smartHumi", "autoIcing", "icingDeice", "quickFreeze", "ecoNaviSet",
+    ),
+    "extra_selects": _FRIDGE_16_SELECTS,
+    "declarative_numbers": _FRIDGE_16_NUMBERS,
+    "declarative_sensors": (
+        *(s for s in FRIDGE_SENSORS if not s.key.startswith("SCS")),
+        *(DeclarativeSensorSpec(
+            f"SCB{i}TempSet", f"变温室（{side}）设定", f"scb{i}_temp_set_val",
+            device_class="temperature", unit="°C", invalid_values=frozenset({127, 255, 65535}),
+        ) for i, side in ((1, "左"), (2, "右"))),
+    ),
+    "declarative_binary_sensors": tuple(
+        replace(s, name_suffix="智能控湿缺水", translation_key="water_lack")
+        if s.key == "waterLack" else s for s in FRIDGE_BINARY_SENSORS
+    ),
+}
+
+
+def fridge16_changes(status: dict, changes: dict) -> dict:
+    """Check the fresh snapshot and follow temp_set.js freezer linkage."""
+    if len(changes) != 1:
+        raise ValueError("Fridge-16 requires one action")
+    key, target = next(iter(changes.items()))
+    if key not in FRIDGE_16["safe_control_keys"] or type(target) is not int:
+        raise ValueError("Invalid Fridge-16 action")
+    if key == "smartHumi" and target and str(status.get("waterLack")) != "0":
+        raise ValueError("Check smart humidity water level")
+    if not key.endswith("TempSet"):
+        if target not in (0, 1) or str(status.get(key)) not in ("0", "1"):
+            raise ValueError("Invalid Fridge-16 mode")
+        return changes
+
+    result = dict(changes)
+    for zone in _FRIDGE_16_NUMBERS:
+        current = int(str(status.get(zone.key)))
+        for value in (current, changes.get(zone.key, current)):
+            if not zone.min_value <= value <= zone.max_value:
+                raise ValueError("Invalid Fridge-16 temperature")
+        if not zone.extra_mode_key or key not in (zone.key, "FCTempSet"):
+            continue
+        mode = int(str(status.get(zone.extra_mode_key)))
+        if mode not in range(4):
+            raise ValueError("Unknown compartment mode")
+        if key == zone.key:
+            if mode or target < int(str(status["FCTempSet"])):
+                raise ValueError("Check compartment mode and freezer temperature")
+        elif not mode and current < target:
+            result[zone.key] = target
+    return result
+
 
 # 0100/Fridge-11: temp_set.js, fridge_func_set.js and common.js#getSendAllStatus.
 DEVICE_SUBTYPE_FRIDGE_11 = "FRIDGE_11"

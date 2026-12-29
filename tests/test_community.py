@@ -74,6 +74,42 @@ class CommunityTests(unittest.TestCase):
         laundry.normalize_status(data)
         self.assertEqual(data["doorStatus"], 0)
 
+    def test_fridge16_isolation(self):
+        from custom_components.panasonic_smart_china.protocols import fridge
+        shared = fridge.FRIDGE_PROTOCOLS["FRIDGE_0100"]
+        self.assertIn("SCS1TempSet", {n.key for n in shared["declarative_numbers"]})
+        self.assertNotIn("WCModeCur", {s["field"] for s in shared["extra_selects"]})
+        for proto in (shared, fridge.FRIDGE_PROTOCOLS["FRIDGE_11"]):
+            self.assertIn("SCS1TempCur", {s.key for s in proto["declarative_sensors"]})
+            self.assertIsNone(next(s for s in proto["declarative_binary_sensors"]
+                                   if s.key == "waterLack").translation_key)
+        profile = fridge.FRIDGE_16
+        self.assertEqual({n.key: n.unique_suffix for n in profile["declarative_numbers"]}, {
+            "PCTempSet": "pc_temp_set", "FCTempSet": "fc_temp_set",
+            "SCB1TempSet": "scb1_temp_set", "SCB2TempSet": "scb2_temp_set",
+        })
+        self.assertEqual(profile["extra_selects"][0]["options"], {0: "蔬果保鲜", 1: "红酒珍藏"})
+        self.assertEqual(len(profile["control_bean_keys"]), 24)
+        self.assertNotIn("SCB2TempCur", profile["control_bean_keys"])
+
+    def test_fridge16_guard(self):
+        from custom_components.panasonic_smart_china.protocols import fridge
+        status = dict(PCTempSet=4, FCTempSet=-22, SCB1TempSet=-20, SCB2TempSet=-21,
+                      SCB1ModeCur=0, SCB2ModeCur=0, WCModeCur=0, waterLack=0)
+        check = fridge.fridge16_changes
+        self.assertEqual(check(status, {"SCB2TempSet": -22}), {"SCB2TempSet": -22})
+        self.assertEqual(check(status, {"WCModeCur": 1}), {"WCModeCur": 1})
+        self.assertEqual(check(status, {"FCTempSet": -19}),
+                         {"FCTempSet": -19, "SCB1TempSet": -19, "SCB2TempSet": -19})
+        for patch, change in [({"SCB2ModeCur": 1}, {"SCB2TempSet": 0}),
+                              ({"SCB2ModeCur": None}, {"SCB2TempSet": 0}),
+                              ({"FCTempSet": 255}, {"SCB2TempSet": 1}),
+                              ({}, {"SCB1TempSet": -23}), ({}, {"SCB2TempSet": 8}),
+                              ({}, {"WCModeCur": 2}), ({"WCModeCur": 255}, {"WCModeCur": 1}),
+                              ({"waterLack": 1}, {"smartHumi": 1})]:
+            with self.subTest(patch=patch, change=change), self.assertRaises(ValueError):
+                check({**status, **patch}, change)
+
     def test_laundry_guard(self):
         from custom_components.panasonic_smart_china.protocols import laundry
         status = dict(remoteStatus=1, runingStage=1, runingStatus=0, program=1,
