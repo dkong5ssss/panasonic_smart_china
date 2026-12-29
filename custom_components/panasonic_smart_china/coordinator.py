@@ -153,6 +153,11 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                         device_subtype = DEVICE_SUBTYPE_UNSUPPORTED
                         protocol = _UNSUPPORTED_PROTOCOL
 
+        if (device_subtype == fridge.DEVICE_SUBTYPE_FRIDGE_0100
+                and self.device_category == fridge.CATEGORY_FRIDGE
+                and str(self._dev_sub_type_id or self._device_id.split("_")[-1]).strip().upper()
+                == "FRIDGE-16"):
+            protocol = fridge.FRIDGE_16
         if self.is_aircon_wh and device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
             # Never expose unverified weekly, sleep, scene or boost writes here.
             protocol = {**protocol, "verification": VERIFICATION_PROTOCOL,
@@ -1518,6 +1523,10 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                     allowed_changes = laundry.setting_changes(
                         self._device_subtype, latest_params, allowed_changes
                     )
+            if (self._device_subtype == fridge.DEVICE_SUBTYPE_FRIDGE_0100
+                    and self._protocol is fridge.FRIDGE_16):
+                allowed_changes = fridge.fridge16_changes(latest_params or {}, allowed_changes)
+                internal_changes.update(allowed_changes)
             if self._device_subtype == fridge.DEVICE_SUBTYPE_FRIDGE_11:
                 allowed_changes = fridge.fridge11_changes(latest_params or {}, allowed_changes)
                 internal_changes.update(allowed_changes)

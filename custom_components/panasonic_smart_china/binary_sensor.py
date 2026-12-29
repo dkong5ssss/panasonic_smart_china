@@ -66,6 +66,8 @@ class PanasonicDeclarativeBinarySensor(CoordinatorEntity, BinarySensorEntity):
             self._attr_device_class = _DEVICE_CLASS_MAP[spec.device_class]
         if spec.icon:
             self._attr_icon = spec.icon
+        if getattr(spec, "translation_key", None):
+            self._attr_translation_key = spec.translation_key
 
     @property
     def is_on(self) -> bool | None:

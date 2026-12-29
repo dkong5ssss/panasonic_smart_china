@@ -63,6 +63,15 @@
       "panasonic_erv": {
         "name": "Panasonic Fan"
       }
+    },
+    "binary_sensor": {
+      "water_lack": {
+        "name": "Smart humidity water level",
+        "state": {
+          "on": "Add water",
+          "off": "OK"
+        }
+      }
     }
   },
   "services": {
