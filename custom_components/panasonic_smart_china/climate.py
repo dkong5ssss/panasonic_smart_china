@@ -176,6 +176,10 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
             val = self._int_field(key)
             if val is None or val in (127, 128, 255, 65535):
                 continue
+            if key == "inhaleTemperature" and ac.is_stuck_return_air(
+                self.coordinator.dev_sub_type_id, val
+            ):
+                continue
             return round(val / self._spec.temp_scale, 1)
         return self._external_temperature()
 

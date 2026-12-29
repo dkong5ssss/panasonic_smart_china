@@ -41,6 +41,7 @@ from .const import (
     YUBA_TIME_CONTINUOUS,
     YUBA_TIME_CONTINUOUS_TEXT,
 )
+from .protocols import ac
 from .protocols.base import ERV_CATEGORIES, extract_device_category
 
 SENSOR_ALIASES = {
@@ -314,6 +315,10 @@ class PanasonicDeclarativeSensor(CoordinatorEntity, SensorEntity):
                 return str(raw)
             return round(fval * self._spec.scale, 2) if self._spec.scale != 1.0 else fval
 
+        if self._spec.key == "inhaleTemperature" and ac.is_stuck_return_air(
+            self.coordinator.dev_sub_type_id, numeric
+        ):
+            return None
         if numeric in self._spec.invalid_values:
             return None
         if self._spec.value_map is not None:

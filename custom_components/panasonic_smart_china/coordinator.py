@@ -270,6 +270,11 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         return extract_device_category(self._device_id)
 
     @property
+    def dev_sub_type_id(self) -> str | None:
+        """Cloud subtype, distinct from the integration protocol name."""
+        return self._dev_sub_type_id
+
+    @property
     def device_subtype(self) -> str:
         return self._device_subtype
 

@@ -277,6 +277,21 @@ class MultiApplianceProtocolTests(unittest.TestCase):
         self.assertTrue(proto["set_url"].endswith("/ADevSetStatusInfoLD5C"))
         self.assertEqual(proto["run_mode_to_option"][5], "严寒模式")
 
+    def test_jdbqvl2_air_controls_are_mode_scoped(self):
+        proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_YUBA_JDBQVL2]
+        controls = {s["field"]: s for s in proto["extra_selects"]}
+        for field, modes, values in (
+            ("windVoSet", (3,), (0, 1)),
+            ("windKindSet", (4, 5), (1, 2)),
+        ):
+            self.assertIn(field, controls)
+            spec = controls[field]
+            self.assertTrue(spec["require_present"])
+            self.assertEqual(tuple(spec["options"]), values)
+            self.assertEqual(spec["options_by_field_value"], {
+                "field": "runM", "allowed_values": dict.fromkeys(modes, values),
+            })
+
     def test_yuba_jdbqvl2_uses_status_all_and_warm_temp_casing(self):
         proto = const.SUPPORTED_PROTOCOLS[const.DEVICE_SUBTYPE_YUBA_JDBQVL2]
         self.assertTrue(proto["uses_status_all"])

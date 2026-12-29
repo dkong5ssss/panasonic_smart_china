@@ -860,6 +860,37 @@ class YubaEntityTests(unittest.IsolatedAsyncioTestCase):
         for unsubscribe in cleanup:
             unsubscribe()
 
+    async def test_jdbqvl2_wind_controls_reject_inactive_modes(self):
+        coord = FakeEntityCoordinator(
+            {"runM": 3, "windVoSet": 0, "windKindSet": 1}, subtype="YUBA_JDBQVL2"
+        )
+        entities, cleanup = await self._setup(select, [coord])
+        for unsubscribe in cleanup:
+            self.addCleanup(unsubscribe)
+        mode, _, _, volume, kind = entities
+        await mode.async_select_option("换气")
+        coord.async_set_run_mode.assert_awaited_once_with("换气")
+        self.assertTrue(volume.available)
+        self.assertEqual(volume.current_option, "档位 0")
+        self.assertFalse(kind.available)
+        with self.assertRaises(HomeAssistantError):
+            await kind.async_select_option("扩散")
+        coord.async_set_field.assert_not_awaited()
+        await volume.async_select_option("档位 1")
+        coord.async_set_field.assert_awaited_once_with("windVoSet", 1)
+        for code in (4, 5):
+            coord.update({"runM": code, "windVoSet": 1, "windKindSet": 1})
+            self.assertFalse(volume.available)
+            self.assertTrue(kind.available)
+            self.assertEqual(kind.current_option, "集中")
+            await kind.async_select_option("扩散")
+            coord.async_set_field.assert_awaited_with("windKindSet", 2)
+        coord.update({"runM": 0})
+        for entity in (volume, kind):
+            self.assertFalse(entity.available)
+            with self.assertRaises(HomeAssistantError):
+                await entity.async_select_option(entity.options[0])
+
     async def test_jdbqvl2_physical_panel_modes_and_wire_timer_select(self):
         coordinator = FakeEntityCoordinator(
             {"runM": 0, "timeSet": 0, "lightSet": 0}, subtype="YUBA_JDBQVL2"

@@ -51,9 +51,14 @@
 
 | 机型 / 系列 | 子类型 | 接口 | 主要能力与实体 | 状态 |
 | --- | --- | --- | --- | --- |
-| FV-RB20VL1 / FV-JDBQVL2 等 | `Aircle-*` / `RB20VL1` | `ADevGetStatusInfoFV54BA1C` / `ADevSetStatusInfoFV54BA1C` | 照明 `light`（单字段开关不覆盖模式）、运行模式 `select`（待机/取暖/换气/凉干燥/热干燥）、按模式限定的定时 `select`（含连续 `0x23`）、故障 F 码与定时剩余时间 `sensor` | 🟡 协议已实现（等待实机反馈） |
+| FV-RB20VL1 等 | `Aircle-*` / `RB20VL1` | `ADevGetStatusInfoFV54BA1C` / `ADevSetStatusInfoFV54BA1C` | 照明 `light`（单字段开关不覆盖模式）、运行模式 `select`（待机/取暖/换气/凉干燥/热干燥）、按模式限定的定时 `select`（含连续 `0x23`）、故障 F 码与定时剩余时间 `sensor` | 🟡 协议已实现（等待实机反馈） |
+| FV-JDBQVL2-W | `JDBQVL2` / `FV-JDBQVL2` | `statusAll` / `ADevSetStatusInfoFV54BA1C` | 待机、换气、凉干燥、热干燥、纳诺怡、定时、照明模式；换气风量和干燥风种见下方说明 | 🧪 风量和风种待实机验证 |
 | FV-TB30KL1 | `TB30KL1` | 取暖、换气、凉/热干燥、待机、照明与定时 | 🧪 社区实测资料，待本版验证 |
 | FV-54BA1C | `54BA1C` / `FV-54BA1C` | `ADevGetStatusInfoFV54BA1C` / `ADevSetStatusInfoFV54BA1C` | 运行模式 `select`（待机/一键智能/取暖/强弱换气/强弱凉热干燥/24小时换气/除菌）、故障与定时剩余时间 `sensor` | ✅ 社区实机验证 |
+
+**FV-JDBQVL2-W 自动化**：在「执行动作」中选择「Select option」（`select.select_option`），目标选浴霸的「运行模式」实体，选项填写 `换气`，停止时填 `待机`。不要用「下一个选项」。若要按模式触发自动化，用「状态」触发器，实体选同一个运行模式，目标状态填 `换气`。
+
+设备上报相应字段时，换气模式可选「换气风量」（`档位 0` / `档位 1`，暂未确认强弱对应关系），凉干燥和热干燥可选「干燥风种」（`集中` / `扩散`）。自动化应先等待运行模式切换成功再调整；不支持的模式下选项不可用。固定风向的编码仍待确认。
 
 ### 3. 空气净化器与气候站（category `0810`、`0830`）
 

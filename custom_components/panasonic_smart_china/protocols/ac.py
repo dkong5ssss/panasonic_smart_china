@@ -24,6 +24,12 @@ from .base import (
 DEVICE_SUBTYPE_AC_DUCTED_0900 = "AC_DUCTED_0900"
 DEVICE_SUBTYPE_AC_SPLIT_0900 = "AC_SPLIT_0900"
 
+
+def is_stuck_return_air(dev_sub_type_id: str | None, raw: int) -> bool:
+    """Exclude the persistent 125 observed on two ARC units (#57), not all ACs."""
+    return raw == 125 and str(dev_sub_type_id).strip().upper() == "AIRCONARC-01-01"
+
+
 # Official page initializes timerSwitch to 0 and never mutates it; it uses
 # runStatus (48/49), not timerSwitch, for ON/OFF. Other values are opaque.
 TIMER_COPY_FIELDS = ("runMode", "setTemperature", "windSet", "orientationWindSet",
