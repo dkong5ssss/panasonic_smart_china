@@ -592,6 +592,41 @@ class Humidifier0840Tests(unittest.IsolatedAsyncioTestCase):
 
 
 class Fridge0100Tests(unittest.IsolatedAsyncioTestCase):
+    async def test_fridge16_entities_and_snapshot(self):
+        data = dict(PCTempSet=4, FCTempSet=-22, SCB1TempSet=-20, SCB2TempSet=-21,
+                    SCB1ModeCur=0, SCB2ModeCur=0, WCModeCur=0, waterLack=1,
+                    SCB2TempCur=-19, SCS1TempSet=0, SCS1TempCur=0)
+        d = make_coordinator(const.DEVICE_SUBTYPE_FRIDGE_0100,
+                             "AABBCCDDEEFF_0100_Fridge-16", "Fridge-16", data=data)
+        account = SimpleNamespace(coordinators={d.device_id: d})
+        entities = []
+        for platform in (number, sensor, select, binary_sensor):
+            await platform.async_setup_entry(account, FakeEntry(), entities.extend)
+        by_id = {e.unique_id.removeprefix(f"panasonic_{d.device_id}_"): e for e in entities}
+        self.assertNotIn("scs1_temp_set", by_id)
+        self.assertNotIn("scs1_temp_cur", by_id)
+        self.assertEqual(by_id["scb2_temp_cur"].native_value, -19)
+        self.assertEqual(by_id["scb2_temp_set_val"].native_value, -21)
+        self.assertEqual(by_id["scb2_temp_set"].native_min_value, -22)
+        self.assertEqual(by_id["wc_mode"].current_option, "蔬果保鲜")
+        self.assertTrue(by_id["water_lack"].is_on)
+        self.assertEqual(by_id["water_lack"].translation_key, "water_lack")
+        d._fetch_status = AsyncMock(return_value=data)
+        client = MagicMock()
+        client.post = AsyncMock()
+        client.post.return_value.json = AsyncMock(return_value={"results": {"todoId": 1}})
+        with patch.object(d, "_get_clientsession", return_value=client):
+            await d.async_send_command({"SCB2TempSet": -18}, refresh=False)
+            params = client.post.call_args.kwargs["json"]["params"]
+            self.assertEqual(params["SCB2TempSet"], -18)
+            self.assertEqual(params["SCB1TempSet"], -20)
+            self.assertEqual(params["SCS1TempSet"], 0)
+            self.assertNotIn("SCB2TempCur", params)
+            d._fetch_status.return_value = {**data, "SCB2ModeCur": 2}
+            with self.assertRaises(ValueError):
+                await d.async_send_command({"SCB2TempSet": -17}, refresh=False)
+            client.post.assert_awaited_once()
+
     async def test_fridge_numbers_switches_binary_sensors_and_rmw_set(self):
         coord = make_coordinator(
             const.DEVICE_SUBTYPE_FRIDGE_0100,
