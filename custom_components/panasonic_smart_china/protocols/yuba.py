@@ -358,6 +358,27 @@ YUBA_JDBQVL2_EXTRA_SELECTS = (
         "name_suffix": "照明模式",
         "icon": "mdi:lightbulb-outline",
     },
+    {
+        "field": "windVoSet",
+        # #27: both values are supported by the memory field; panel labels pending.
+        "options": {0: "档位 0", 1: "档位 1"},
+        "options_by_field_value": {"field": "runM", "allowed_values": {3: (0, 1)}},
+        "require_present": True,
+        "suffix": "ventilation_volume",
+        "name_suffix": "换气风量",
+        "icon": "mdi:fan",
+    },
+    {
+        "field": "windKindSet",
+        "options": {1: "集中", 2: "扩散"},
+        "options_by_field_value": {
+            "field": "runM", "allowed_values": {4: (1, 2), 5: (1, 2)},
+        },
+        "require_present": True,
+        "suffix": "dry_wind_kind",
+        "name_suffix": "干燥风种",
+        "icon": "mdi:weather-windy",
+    },
 )
 
 YUBA_LIGHTS = (

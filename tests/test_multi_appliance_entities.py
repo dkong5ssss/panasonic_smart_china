@@ -255,6 +255,24 @@ class SplitSleepSwitchTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ClimatePlatformTests(unittest.IsolatedAsyncioTestCase):
+    async def test_arc_return_air_filters_125_without_changing_target(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_AC_DUCTED_0900, "AABBCCDDEEFF_0900_1",
+            "AirconARC-01-01", data={"inhaleTemperature": "125", "setTemperature": 52},
+        )
+        account = SimpleNamespace(coordinators={coord.device_id: coord})
+        sensors, climates = [], []
+        await sensor.async_setup_entry(account, FakeEntry(), sensors.extend)
+        await climate.async_setup_entry(account, FakeEntry(), climates.extend)
+        intake = next(s for s in sensors if s.unique_id.endswith("_intake_temperature"))
+        self.assertIsNone(intake.native_value)
+        self.assertIsNone(climates[0].current_temperature)
+        self.assertEqual(climates[0].target_temperature, 26)
+        self.assertEqual(coord.data["inhaleTemperature"], "125")
+        coord.data["inhaleTemperature"] = 41
+        self.assertEqual(intake.native_value, 20.5)
+        self.assertEqual(climates[0].current_temperature, 20.5)
+
     async def test_ducted_ac_0900_read_and_write(self):
         coord = make_coordinator(
             const.DEVICE_SUBTYPE_AC_DUCTED_0900,

@@ -12,6 +12,8 @@
 > **更名与升级说明（v2.0.0）**：本仓库已由原 `dkong5ssss/panasonic_smart_china_erv`（`Panasonic Smart China ERV`）正式更名并升级为 **`dkong5ssss/panasonic_smart_china`（`Panasonic Smart China`）**，从单一新风集成全面扩展为面向**中国大陆地区「松下智能家电」App 全品类家电**的统一 Home Assistant 集成。
 > **存量用户平滑升级**：集成 `domain`（`panasonic_smart_china`）及所有既有新风实体的 `unique_id` 完全保持不变，在 HACS 中直接更新即可，**无需删除重建**，自动化与历史数据全部保留；升级后可在集成「配置」中直接勾选同账号下的其他松下智能家电。
 
+**v2.2.1** · [Fridge-16 实体迁移、ARC 回风修正与浴霸风量选项](CHANGELOG.md#221)。升级前请检查冰箱温区自动化。
+
 **v2.2.0** · [洗烘迁移、批量设置空调、遥控器卡片与自动化示例](docs/2.2.md)。指定非关机模式可以启动空调。新功能请先手动验证，再接入自动化。
 
 ## 功能特性
@@ -51,9 +53,14 @@
 
 | 机型 / 系列 | 子类型 | 接口 | 主要能力与实体 | 状态 |
 | --- | --- | --- | --- | --- |
-| FV-RB20VL1 / FV-JDBQVL2 等 | `Aircle-*` / `RB20VL1` | `ADevGetStatusInfoFV54BA1C` / `ADevSetStatusInfoFV54BA1C` | 照明 `light`（单字段开关不覆盖模式）、运行模式 `select`（待机/取暖/换气/凉干燥/热干燥）、按模式限定的定时 `select`（含连续 `0x23`）、故障 F 码与定时剩余时间 `sensor` | 🟡 协议已实现（等待实机反馈） |
+| FV-RB20VL1 等 | `Aircle-*` / `RB20VL1` | `ADevGetStatusInfoFV54BA1C` / `ADevSetStatusInfoFV54BA1C` | 照明 `light`（单字段开关不覆盖模式）、运行模式 `select`（待机/取暖/换气/凉干燥/热干燥）、按模式限定的定时 `select`（含连续 `0x23`）、故障 F 码与定时剩余时间 `sensor` | 🟡 协议已实现（等待实机反馈） |
+| FV-JDBQVL2-W | `JDBQVL2` / `FV-JDBQVL2` | `statusAll` / `ADevSetStatusInfoFV54BA1C` | 待机、换气、凉干燥、热干燥、纳诺怡、定时、照明模式；换气风量和干燥风种见下方说明 | 🧪 风量和风种待实机验证 |
 | FV-TB30KL1 | `TB30KL1` | 取暖、换气、凉/热干燥、待机、照明与定时 | 🧪 社区实测资料，待本版验证 |
 | FV-54BA1C | `54BA1C` / `FV-54BA1C` | `ADevGetStatusInfoFV54BA1C` / `ADevSetStatusInfoFV54BA1C` | 运行模式 `select`（待机/一键智能/取暖/强弱换气/强弱凉热干燥/24小时换气/除菌）、故障与定时剩余时间 `sensor` | ✅ 社区实机验证 |
+
+**FV-JDBQVL2-W 自动化**：在「执行动作」中选择「Select option」（`select.select_option`），目标选浴霸的「运行模式」实体，选项填写 `换气`，停止时填 `待机`。不要用「下一个选项」。若要按模式触发自动化，用「状态」触发器，实体选同一个运行模式，目标状态填 `换气`。
+
+设备上报相应字段时，换气模式可选「换气风量」（`档位 0` / `档位 1`，暂未确认强弱对应关系），凉干燥和热干燥可选「干燥风种」（`集中` / `扩散`）。自动化应先等待运行模式切换成功再调整；不支持的模式下选项不可用。固定风向的编码仍待确认。
 
 ### 3. 空气净化器与气候站（category `0810`、`0830`）
 
@@ -81,6 +88,7 @@
 
 | 机型 / 系列 | 子类型 | 接口与主要实体 | 状态 |
 | --- | --- | --- | --- |
+| Fridge-16 | `Fridge-16` | 冷藏 1～7℃、冷冻 -25～-17℃、左右变温室独立设温（冷冻室设温至 7℃）、智能控湿缺水提示、蔬果保鲜/红酒珍藏 | 🟡 社区提供实机读数，联动写入待确认 |
 | Fridge-11 | `Fridge-11` | 冷藏 1～7℃、冷冻 -25～-17℃、变温 -18～5℃，假日、速冻和制冰控制 | 🟡 官方控制页核对，待本版实测 |
 | W472 / Fridge-42 / Fridge-43 / Fridge-55 / NR-W461BF-TC 等 | `Fridge-*` / 默认 `0100` | `FDevGetStatusInfo` / `FDevSetStatusInfo`：各温区实时温度与设定 `sensor`、冷藏/冷冻/变温室目标温度 `number`（变温室受档位与冷冻室下限约束）、变温室保鲜档位 `select`、纳诺怡/快冷/速冻/自动制冰/制冰清洁/智能控湿/节能导航 `switch`、各舱门与温度/缺水报警 `binary_sensor`（按机型实际返回字段动态创建） | ✅ 社区实机验证 |
 
