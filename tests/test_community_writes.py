@@ -22,7 +22,8 @@ def dispatcher():
     cls.bases = []
     cls.body = [f for f in cls.body if getattr(f, "name", "") in {
         "async_send_command", "async_apply_preset", "_response_error_code", "_async_update_data",
-        "command_cache", "_has_laundry_settings", "_get_headers", "_remember_route_cookie", "is_aircon_wh",
+        "command_cache", "_has_laundry_settings", "_get_headers", "_remember_route_cookie", "is_restricted_split",
+        "_run_mode_changes", "_in_sleep_mode", "async_set_field", "supports_control_field",
     }]
     ns: dict[str, Any] = {**vars(const), **globals(), "COMMAND_REFRESH_DELAY": 0,
           "_LOGGER": logging.getLogger(__name__), "psmartcloud_fingerprint": lambda: None,
@@ -54,6 +55,67 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
         d.post = AsyncMock(return_value=SimpleNamespace(json=AsyncMock(return_value={"results": {"todoId": 1}})))
         d._get_clientsession = lambda: SimpleNamespace(post=d.post)
         return d
+
+    async def test_54bdt1c_nanoex_packet(self):
+        for name in ("54BDT1C", "FV-54BDT1C"):
+            subtype = const.detect_device_subtype("AC_0820_01", {"devSubTypeId": name})
+            self.assertEqual(subtype, "YUBA_54BDT1C")
+        cfg = const.SUPPORTED_PROTOCOLS[subtype]
+        self.assertNotIn(13, const.SUPPORTED_PROTOCOLS["YUBA_TB30KL1"]["run_mode_to_option"])
+        d = self.device(subtype, {"remDegermTimeSet": 16})
+        d._device_id = "AC_0820_01"
+        d._sleep_run_mode = None
+        d._run_mode_linked_changes = cfg["run_mode_linked_changes"]
+        d._run_mode_time_fields = cfg["run_mode_time_fields"]
+        await d.async_send_command(d._run_mode_changes(cfg["option_to_run_mode"]["nanoeX（除菌）"]))
+        body = d.post.await_args.kwargs["json"]
+        self.assertEqual(body["id"], 52)
+        self.assertEqual(len(body["params"]), 12)
+        self.assertEqual({k: v for k, v in body["params"].items() if v != 255}, {
+            "runningMode": 13, "timeSet": 16, "windDirectionSet": 6,
+            "windKindSet": 2, "DIYnextStepNo": 2,
+        })
+
+    async def test_cabinet_uses_guarded_integer_snapshot(self):
+        status = dict(runStatus=49, runMode=67, windSet=49, setTemperature=21,
+                      tempType=0, highCool=1, scene=65)
+        d = self.device("AC_SPLIT_0900", status)
+        d._dev_sub_type_id = "AirconCabinet-2022-01"
+        await d.async_apply_preset({"hvac_mode": "cool", "temperature": 23})
+        params = d.post.await_args.kwargs["json"]["params"]
+        self.assertEqual(params, dict(runStatus=48, runMode=66, windSet=49,
+                                      setTemperature=23, buzzer=65))
+
+    async def test_moist_cooling_linked_command(self):
+        status = dict(runStatus=49, runMode=67, tempType=0, setTemperature=25,
+                      coolEx=1, cool=0, highCool=1, spaceClean=1)
+        d = self.device("AC_SPLIT_0900", status)
+        d._dev_sub_type_id = "AirconCommon-2024-01"
+        await d.async_set_field("cool", 1)
+        self.assertEqual(d.post.await_args.kwargs["json"]["params"], {
+            "runStatus": 48, "runMode": 66, "cool": 1, "highCool": 0, "sleep": 0,
+            "setTemperature": 25, "nanoeX": 0, "elecHeat": 0, "aidSleep": 0, "buzzer": 65,
+        })
+        status.update(runStatus=48, cool=1)
+        await d.async_set_field("cool", 0)
+        self.assertEqual(d.post.await_args.kwargs["json"]["params"],
+                         {"runStatus": 48, "cool": 0, "buzzer": 65})
+        status.update(coolEx=0)
+        with self.assertRaises(ValueError):
+            await d.async_set_field("cool", 1)
+        self.assertEqual(d.post.await_count, 2)
+
+    async def test_vertical_swing_card_delegates_to_guarded_preset(self):
+        tree = ast.parse((PKG_DIR / "climate.py").read_text())
+        method = next((n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)
+                       and n.name == "async_set_swing_mode"), None)
+        if method is None:
+            self.fail("Missing swing mode action")
+        ns = {}
+        exec(compile(ast.Module(body=[method], type_ignores=[]), "climate.py", "exec"), ns)
+        entity = SimpleNamespace(async_apply_preset=AsyncMock())
+        await ns["async_set_swing_mode"](entity, "方向2")
+        entity.async_apply_preset.assert_awaited_once_with(vertical="方向2")
 
     async def test_preset_does_not_replay_old_fields(self):
         data = dict(runStatus=48, runMode=66, windSet=65, setTemperature=44, tempType=1)
@@ -155,7 +217,7 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
             await d.async_apply_preset({"hvac_mode": "heat"})
             params = d.post.await_args.kwargs["json"]["params"]
             self.assertNotIn("elecHeat", params)
-            if d.is_aircon_wh:
+            if d.is_restricted_split:
                 self.assertFalse({"scene", "highCool", "uvc"}.intersection(params))
 
     async def test_get_cannot_arm_a_laundry_start(self):

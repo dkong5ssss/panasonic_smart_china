@@ -12,6 +12,12 @@ def detect(category, subtype):
 
 class CommunityTests(unittest.TestCase):
 
+    def test_cabinet_ac_exact(self):
+        name = "AirconCabinet-2022-01"
+        self.assertEqual(detect("0900", name), const.DEVICE_SUBTYPE_AC_SPLIT_0900)
+        self.assertNotEqual(detect("0900", name + "0"), const.DEVICE_SUBTYPE_AC_SPLIT_0900)
+        self.assertNotEqual(detect("0100", name), const.DEVICE_SUBTYPE_AC_SPLIT_0900)
+
     def test_wall_ac(self):
         self.assertEqual(detect("0900", "AirconWH-2022-02"), const.DEVICE_SUBTYPE_AC_SPLIT_0900)
         self.assertNotEqual(detect("0100", "AirconWH-2022-02"), const.DEVICE_SUBTYPE_AC_SPLIT_0900)

@@ -158,7 +158,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 and str(self._dev_sub_type_id or self._device_id.split("_")[-1]).strip().upper()
                 == "FRIDGE-16"):
             protocol = fridge.FRIDGE_16
-        if self.is_aircon_wh and device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+        if self.is_restricted_split and device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
             # Never expose unverified weekly, sleep, scene or boost writes here.
             protocol = {**protocol, "verification": VERIFICATION_PROTOCOL,
                         "extra_selects": ac.AC_SPLIT_EXTRA_SELECTS[:2],
@@ -704,10 +704,19 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
 
         await self.async_send_command({"runSta": 1, **self._run_mode_changes(run_mode)})
 
+    @serialized
     async def async_set_field(self, field: str, value: Any) -> None:
         """Set a single protocol field exposed through an auxiliary entity."""
         if not self.supports_control_field(field):
             _LOGGER.warning("Unsupported control field requested: %s", field)
+            return
+        if field == "cool" and self._device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
+            status = await self._fetch_status()
+            if (not status or self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900
+                    or self.is_restricted_split or value not in (0, 1)):
+                raise ValueError("Moist cooling unavailable")
+            changes = ac.moist_cool_command(status, bool(value))
+            await self.async_send_command(changes, _split_sparse=True)
             return
         await self.async_send_command({field: value})
 
@@ -934,13 +943,13 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
         return any(sub_type.startswith(prefix) for prefix in prefixes)
 
     @property
-    def is_aircon_wh(self) -> bool:
-        return (str(getattr(self, "_dev_sub_type_id", "")).strip().upper() == ac.WH_ID
+    def is_restricted_split(self) -> bool:
+        return (str(getattr(self, "_dev_sub_type_id", "")).strip().upper() in ac.RESTRICTED_SPLIT_IDS
                 and extract_device_category(self._device_id) == "0900")
 
     def _pinned_subtype(self) -> str | None:
         """Return the protocol pinned to this device's category + devSubTypeId."""
-        if self.is_aircon_wh:
+        if self.is_restricted_split:
             return ac.DEVICE_SUBTYPE_AC_SPLIT_0900
         for subtype, protocol in SUPPORTED_PROTOCOLS.items():
             if (
@@ -1096,12 +1105,12 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             if subtype in (laundry.DEVICE_SUBTYPE_WASHER_0600, laundry.DEVICE_SUBTYPE_DRYER_0610):
                 laundry.normalize_status(merged)
             if subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
-                if self.is_aircon_wh:
+                if self.is_restricted_split:
                     merged["tempType"] = ac.wh_temp_type(results)
                     if merged["tempType"] is None:
                         merged.pop("setTemperature", None)
                 # Do not infer standby or cooling from defaults for boost actions.
-                for key in ("runStatus", "runMode"):
+                for key in ("runStatus", "runMode", "setTemperature"):
                     if key not in results:
                         merged.pop(key, None)
             if protocol.get("raw_signature_keys"):
@@ -1469,11 +1478,13 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             raise ValueError("AirconCommon sleep requires its guarded sparse action")
         if _split_sparse and self._device_subtype != ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
             raise ValueError("Sparse command requires AirconCommon")
-        extra_sleep_keys = {"rd", "aidSleep"} if _split_sparse else set()
+        extra_sparse_keys = {"rd", "aidSleep"} if _split_sparse else set()
+        if _split_sparse and wire_changes.get("cool") == 1 and wire_changes.get("nanoeX") == 0:
+            extra_sparse_keys.add("nanoeX")
         allowed_changes = {
             key: value
             for key, value in wire_changes.items()
-            if key in self._safe_control_keys or key in extra_sleep_keys
+            if key in self._safe_control_keys or key in extra_sparse_keys
         }
         if wire_changes and not allowed_changes:
             _LOGGER.warning(
@@ -1494,7 +1505,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             params = {
                 key: current_params[key]
                 for key in current_params
-                if key in self._safe_control_keys or key in extra_sleep_keys
+                if key in self._safe_control_keys or key in extra_sparse_keys
                 or key in (CONF_DEVICE_ID, CONF_TOKEN, CONF_USR_ID)
             }
         else:
@@ -1509,13 +1520,13 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                         allowed_changes = ac.preset_changes(latest_params, _preset)
                     else:
                         allowed_changes = ac.heat_guard(latest_params, allowed_changes)
-                    if self.is_aircon_wh:
+                    if self.is_restricted_split:
                         if latest_params.get("tempType") not in (0, 1):
-                            raise ValueError("AirconWH temperature scale not confirmed")
+                            raise ValueError("Split AC temperature scale not confirmed")
                         scale = 1 + latest_params["tempType"]
                         target = allowed_changes.get("setTemperature", latest_params["setTemperature"])
                         if not 16 * scale <= int(target) <= 30 * scale:
-                            raise ValueError("AirconWH setpoint incompatible with current scale")
+                            raise ValueError("Split AC setpoint incompatible with current scale")
                         allowed_changes["buzzer"] = 65
                     internal_changes.update(allowed_changes)
 
@@ -1546,7 +1557,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
                 if self._device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900:
                     if str(merged_status.get("elecHeatEx")) != "1":
                         merged_status.pop("elecHeat", None)
-                    if self.is_aircon_wh:
+                    if self.is_restricted_split:
                         merged_status = {k: v for k, v in merged_status.items()
                                          if k in ac.WH_CONTROL_FIELDS}
                 # Copy matching keys from current device status
@@ -1650,7 +1661,7 @@ class PanasonicDeviceCoordinator(DataUpdateCoordinator[dict]):
             key: value
             for key, value in internal_changes.items()
             if (self._set_field_name_map.get(key, key) in self._safe_control_keys
-                or self._set_field_name_map.get(key, key) in extra_sleep_keys)
+                or self._set_field_name_map.get(key, key) in extra_sparse_keys)
         }
         if not hasattr(self, "_command_cache"):
             self._command_cache = {}

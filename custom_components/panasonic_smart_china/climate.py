@@ -80,7 +80,23 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
         )
         if self._attr_fan_modes:
             features |= ClimateEntityFeature.FAN_MODE
+        self._attr_swing_modes = None
+        vertical = ac.AC_SPLIT_EXTRA_SELECTS[0]
+        if (coordinator.device_subtype == ac.DEVICE_SUBTYPE_AC_SPLIT_0900
+                and self._int_field(vertical["field"]) in vertical["options"]):
+            self._attr_swing_modes = list(vertical["options"].values())
+            features |= ClimateEntityFeature.SWING_MODE
         self._attr_supported_features = features
+
+    @property
+    def swing_mode(self) -> str | None:
+        if not self._attr_swing_modes:
+            return None
+        vertical = ac.AC_SPLIT_EXTRA_SELECTS[0]
+        return vertical["options"].get(self._int_field(vertical["field"]))
+
+    async def async_set_swing_mode(self, swing_mode: str) -> None:
+        await self.async_apply_preset(vertical=swing_mode)
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -180,6 +196,8 @@ class PanasonicClimateEntity(CoordinatorEntity, ClimateEntity):
                 self.coordinator.dev_sub_type_id, val
             ):
                 continue
+            if key == "inhaleTemperature" and ac.whole_degree_intake(self.coordinator.dev_sub_type_id):
+                return float(val)
             return round(val / self._spec.temp_scale, 1)
         return self._external_temperature()
 

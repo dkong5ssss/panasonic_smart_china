@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from .ac import (
-    WH_ID,
+    RESTRICTED_SPLIT_IDS,
     AC_DUCTED_CLIMATE_SPEC,
     AC_DUCTED_SAFE_CONTROL_KEYS,
     AC_PROTOCOLS,
@@ -104,6 +104,7 @@ from .yuba import (
     DEFAULT_YUBA_PARAMS,
     DEVICE_SUBTYPE_YUBA,
     DEVICE_SUBTYPE_YUBA_54BA1C,
+    DEVICE_SUBTYPE_YUBA_54BDT1C,
     DEVICE_SUBTYPE_YUBA_JDBQVL2,
     DEVICE_SUBTYPE_YUBA_TB30KL1,
     RUN_MODE_COOL_DRY,
@@ -301,7 +302,9 @@ def detect_device_subtype(device_id: str, info: dict[str, Any] | None) -> str:
     allowed_subtypes = set(protocols_for_category(category)) if category else None
     sub_type_id = str((info or {}).get("devSubTypeId") or "").strip().upper()
 
-    if category == CATEGORY_AC and sub_type_id == WH_ID:
+    if category == CATEGORY_YUBA and sub_type_id in ("54BDT1C", "FV-54BDT1C"):
+        return DEVICE_SUBTYPE_YUBA_54BDT1C
+    if category == CATEGORY_AC and sub_type_id in RESTRICTED_SPLIT_IDS:
         return DEVICE_SUBTYPE_AC_SPLIT_0900
     if category == CATEGORY_FRIDGE and sub_type_id == "FRIDGE-11":
         return DEVICE_SUBTYPE_FRIDGE_11

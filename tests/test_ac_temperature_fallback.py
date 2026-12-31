@@ -34,6 +34,13 @@ class TemperatureFallbackTests(unittest.TestCase):
         self.entity._int_field = MagicMock(return_value=128)
         self.entity.hass = SimpleNamespace(states=SimpleNamespace(get=MagicMock()))
 
+    def test_vrf_intake_only(self):
+        self.entity.coordinator.dev_sub_type_id = "AirconVRF-2022-01"
+        self.entity._int_field.return_value = 19
+        self.assertEqual(self.entity.current_temperature, 19)
+        self.entity._spec.current_temp_keys = ["insideTemperature"]
+        self.assertEqual(self.entity.current_temperature, 9.5)
+
     def state(self, value, unit="°C"):
         self.entity.hass.states.get.return_value = SimpleNamespace(state=value, attributes={"unit_of_measurement": unit})
 
@@ -45,6 +52,9 @@ class TemperatureFallbackTests(unittest.TestCase):
         self.entity._int_field.side_effect = [125, 42]
         self.assertEqual(self.entity.current_temperature, 21)
         self.entity.coordinator.dev_sub_type_id = "AirconVRF-2022-01"
+        self.entity._int_field.side_effect = [20]
+        self.assertEqual(self.entity.current_temperature, 20)
+        self.entity.coordinator.dev_sub_type_id = "AirconVRF-2022-02"
         self.entity._int_field.side_effect = [20]
         self.assertEqual(self.entity.current_temperature, 10)
 

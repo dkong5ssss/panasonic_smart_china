@@ -321,6 +321,8 @@ class PanasonicDeclarativeSensor(CoordinatorEntity, SensorEntity):
             return None
         if numeric in self._spec.invalid_values:
             return None
+        if self._spec.key == "inhaleTemperature" and ac.whole_degree_intake(self.coordinator.dev_sub_type_id):
+            return float(numeric)
         if self._spec.value_map is not None:
             return self._spec.value_map.get(numeric, str(numeric))
         if self._spec.scale != 1.0:
