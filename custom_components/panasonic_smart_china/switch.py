@@ -57,7 +57,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             timer_key = (coordinator.device_id, "weekly_timer_enabled")
             if (timer_key not in added
                     and coordinator.device_subtype == DEVICE_SUBTYPE_AC_SPLIT_0900
-                    and not getattr(coordinator, "is_aircon_wh", False)):
+                    and not getattr(coordinator, "is_restricted_split", False)):
                 added.add(timer_key)
                 entities.append(PanasonicTimerMasterSwitch(coordinator))
             holiday_key = (coordinator.device_id, "holiday")

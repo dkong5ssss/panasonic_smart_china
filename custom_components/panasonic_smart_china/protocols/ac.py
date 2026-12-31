@@ -25,6 +25,11 @@ DEVICE_SUBTYPE_AC_DUCTED_0900 = "AC_DUCTED_0900"
 DEVICE_SUBTYPE_AC_SPLIT_0900 = "AC_SPLIT_0900"
 
 
+def whole_degree_intake(dev_sub_type_id: str | None) -> bool:
+    """Two VRF units in #57: intake 18/19°C, but targets 56/52 mean 28/26°C."""
+    return str(dev_sub_type_id).strip().upper() == "AIRCONVRF-2022-01"
+
+
 def is_stuck_return_air(dev_sub_type_id: str | None, raw: int) -> bool:
     """Exclude the persistent 125 observed on two ARC units (#57), not all ACs."""
     return raw == 125 and str(dev_sub_type_id).strip().upper() == "AIRCONARC-01-01"
@@ -252,6 +257,22 @@ AC_SPLIT_SAFE_CONTROL_KEYS = [
     "voiceSet",
     "spaceClean",
 ]
+
+def moist_cool_command(status: dict, enabled: bool) -> dict:
+    """AirconCommon MorePage clickAbility(2); preserve a valid wire setpoint."""
+    if (str(status.get("coolEx")) != "1" or str(status.get("runStatus")) not in ("48", "49")):
+        raise ValueError("Moist cooling requires a supported AC and fresh power state")
+    if not enabled:
+        # Unlike the app, never power on a standby unit to clear an option.
+        return {"buzzer": 65, "runStatus": int(status["runStatus"]), "cool": 0}
+    if wh_temp_type(status) is None:
+        raise ValueError("Moist cooling requires a valid setpoint")
+    return {
+        "buzzer": 65, "runStatus": 48, "runMode": 66, "cool": 1,
+        "setTemperature": int(status["setTemperature"]), "highCool": 0,
+        "sleep": 0, "nanoeX": 0, "elecHeat": 0, "aidSleep": 0,
+    }
+
 
 # MorePage clickAbility(7/8) + app.648b9fc8.js constants. This action uses
 # ILLUMINATION.ON == 1 even though the legacy lamp switch uses the inverse.
@@ -518,7 +539,7 @@ AC_SENSOR_KEYS_BY_SUBTYPE = {
     DEVICE_SUBTYPE_AC_SPLIT_0900: (),
 }
 
-WH_ID = "AIRCONWH-2022-02"
+RESTRICTED_SPLIT_IDS = frozenset({"AIRCONWH-2022-02", "AIRCONCABINET-2022-01"})
 WH_CONTROL_FIELDS = ("runStatus", "runMode", "setTemperature", "windSet", "buzzer",
                      "portraitWindSet", "orientationWindSet", "elecHeat")
 

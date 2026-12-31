@@ -555,7 +555,26 @@ YUBA_PROTOCOLS[DEVICE_SUBTYPE_YUBA_TB30KL1] = {
     "lights": (DeclarativeLightSpec("lightSet", "照明", "light", on_value=2),),
 }
 
+# #60: physical panel and HA readback confirm mode 13 only with both wind fields.
+DEVICE_SUBTYPE_YUBA_54BDT1C = "YUBA_54BDT1C"
+_BDT_MODES = {**_TB30_MODES, 13: "nanoeX（除菌）"}
+YUBA_PROTOCOLS[DEVICE_SUBTYPE_YUBA_54BDT1C] = {
+    **YUBA_PROTOCOLS[DEVICE_SUBTYPE_YUBA_TB30KL1],
+    "label": "YUBA-54BDT1C",
+    "dev_sub_type_prefixes": ("54BDT1C", "FV-54BDT1C"),
+    "exact_sub_type": True,
+    "run_mode_to_option": _BDT_MODES,
+    "option_to_run_mode": {v: k for k, v in _BDT_MODES.items()},
+    "safe_control_keys": [*YUBA_SAFE_CONTROL_KEYS, "windDirectionSet", "windKindSet"],
+    "run_mode_linked_changes": {13: {"windDirectionSet": 6, "windKindSet": 2}},
+    "run_mode_time_fields": {
+        **YUBA_PROTOCOLS[DEVICE_SUBTYPE_YUBA_TB30KL1]["run_mode_time_fields"],
+        13: "remDegermTimeSet",
+    },
+}
+
 YUBA_SENSOR_KEYS_BY_SUBTYPE = {
+    DEVICE_SUBTYPE_YUBA_54BDT1C: (),
     DEVICE_SUBTYPE_YUBA_TB30KL1: (),
     DEVICE_SUBTYPE_YUBA: (),
     DEVICE_SUBTYPE_YUBA_54BA1C: (),

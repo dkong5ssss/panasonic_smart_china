@@ -255,6 +255,33 @@ class SplitSleepSwitchTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ClimatePlatformTests(unittest.IsolatedAsyncioTestCase):
+    async def test_split_vertical_swing_and_cabinet_pin(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_AC_SPLIT_0900, "AABBCCDDEEFF_0900_1",
+            "AirconCabinet-2022-01", data={"portraitWindSet": 68},
+        )
+        self.assertEqual(coord._pinned_subtype(), const.DEVICE_SUBTYPE_AC_SPLIT_0900)
+        entity = climate.PanasonicClimateEntity(coord)
+        self.assertEqual(entity.swing_mode, "方向2")
+        self.assertIn("自动", entity.swing_modes)
+        coord.async_apply_preset = AsyncMock()
+        await entity.async_set_swing_mode("自动")
+        coord.async_apply_preset.assert_awaited_once_with({"vertical": "自动"})
+
+    async def test_vrf_whole_degree_intake_half_degree_target(self):
+        coord = make_coordinator(
+            const.DEVICE_SUBTYPE_AC_DUCTED_0900, "AABBCCDDEEFF_0900_1",
+            "AirconVRF-2022-01", data={"inhaleTemperature": "18", "setTemperature": 56},
+        )
+        account = SimpleNamespace(coordinators={coord.device_id: coord})
+        sensors, climates = [], []
+        await sensor.async_setup_entry(account, FakeEntry(), sensors.extend)
+        await climate.async_setup_entry(account, FakeEntry(), climates.extend)
+        intake = next(s for s in sensors if s.unique_id.endswith("_intake_temperature"))
+        self.assertEqual(intake.native_value, 18)
+        self.assertEqual(climates[0].current_temperature, 18)
+        self.assertEqual(climates[0].target_temperature, 28)
+
     async def test_arc_return_air_filters_125_without_changing_target(self):
         coord = make_coordinator(
             const.DEVICE_SUBTYPE_AC_DUCTED_0900, "AABBCCDDEEFF_0900_1",
