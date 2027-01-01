@@ -34,7 +34,10 @@ def _light_value(coordinator) -> int | None:
 
 
 def _yuba_light_value(coordinator) -> int | None:
-    if coordinator.device_subtype in _LIGHT_ON_TWO:
+    if coordinator.device_subtype == DEVICE_SUBTYPE_YUBA_54BDT1C:
+        # #60: yellow, white and night light all count as on.
+        return {"0": 0, "1": 1, "2": 1, "3": 1}.get(str(coordinator.field_value(YUBA_LIGHT_FIELD)))
+    if coordinator.device_subtype == DEVICE_SUBTYPE_YUBA_TB30KL1:
         return {"0": 0, "2": 1}.get(str(coordinator.field_value(YUBA_LIGHT_FIELD)))
     if coordinator.device_subtype == DEVICE_SUBTYPE_YUBA_JDBQVL2:
         raw = coordinator.field_value(YUBA_LIGHT_FIELD)

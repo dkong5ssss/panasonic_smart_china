@@ -779,6 +779,49 @@ class YubaEntityTests(unittest.IsolatedAsyncioTestCase):
         for unsubscribe in cleanup:
             unsubscribe()
 
+    async def test_54bdt1c_light_reads_panel_states(self):
+        # Issue #60: on FV-54BDT1C the physical panel reports lightSet 1/2/3
+        # for the three lighting states (0 = off). A strict {0: off, 2: on}
+        # map left the HA light unavailable whenever the panel said 1 or 3.
+        coordinator = FakeEntityCoordinator(
+            {"lightSet": 0}, subtype=const.DEVICE_SUBTYPE_YUBA_54BDT1C
+        )
+        entities, cleanup = await self._setup(light, [coordinator])
+        for unsubscribe in cleanup:
+            self.addCleanup(unsubscribe)
+        self.assertEqual(len(entities), 1)
+        entity = entities[0]
+        self.assertIsInstance(entity, light.PanasonicYubaLight)
+        self.assertTrue(entity.available)
+        self.assertFalse(entity.is_on)
+
+        for raw, expected in (
+            (0, False),
+            ("0", False),
+            (1, True),
+            ("1", True),
+            (2, True),
+            ("2", True),
+            (3, True),
+            ("3", True),
+        ):
+            coordinator.data = {"lightSet": raw}
+            self.assertIs(entity.is_on, expected, msg=f"raw={raw!r}")
+            self.assertTrue(entity.available, msg=f"raw={raw!r}")
+
+        for raw in (None, "", True, False, -1, 4, "4", 254, 255, "255", 2.0, "invalid"):
+            coordinator.data = {"lightSet": raw}
+            self.assertIsNone(entity.is_on, msg=f"raw={raw!r}")
+            self.assertFalse(entity.available, msg=f"raw={raw!r}")
+
+        # Turning on still writes the panel-confirmed 2 wire value.
+        coordinator.data = {"lightSet": 0}
+        await entity.async_turn_on()
+        coordinator.async_set_field.assert_awaited_once_with("lightSet", 2)
+        coordinator.async_set_field.reset_mock()
+        await entity.async_turn_off()
+        coordinator.async_set_field.assert_awaited_once_with("lightSet", 0)
+
     async def test_light_platform_keeps_ld6c_and_yuba_isolated(self):
         ld6c = FakeEntityCoordinator({"breathLight": 1}, subtype="LD6C", device_id="ld6c-1")
         yuba = FakeEntityCoordinator({"lightSet": 0}, subtype="YUBA", device_id="yuba-1")
