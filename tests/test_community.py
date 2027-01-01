@@ -30,6 +30,18 @@ class CommunityTests(unittest.TestCase):
         self.assertIsNone(ac.wh_temp_type({"setTemperature": 23, "tempType": 1}))
         self.assertNotEqual(detect("0900", "AirconWH-2022-020"), const.DEVICE_SUBTYPE_AC_SPLIT_0900)
 
+    def test_54bdt1c_light_mode(self):
+        for name in ("54BDT1C", "FV-54BDT1C"):
+            cfg = const.SUPPORTED_PROTOCOLS[detect("0820", name)]
+            selects = {s["suffix"]: s for s in cfg["extra_selects"]}
+            self.assertEqual(set(selects), {"timer", "light_mode"})
+            self.assertEqual(selects["light_mode"]["field"], "lightSet")
+            self.assertEqual(selects["light_mode"]["options"], {
+                0: "关闭", 1: "黄灯", 2: "白灯", 3: "夜灯",
+            })
+        tb30 = const.SUPPORTED_PROTOCOLS["YUBA_TB30KL1"]
+        self.assertEqual([s["suffix"] for s in tb30["extra_selects"]], ["timer"])
+
     def test_tb30(self):
         for name in ("TB30KL1", "FV-TB30KL1"):
             self.assertEqual(detect("0820", name), "YUBA_TB30KL1")

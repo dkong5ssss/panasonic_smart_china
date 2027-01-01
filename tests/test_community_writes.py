@@ -56,6 +56,21 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
         d._get_clientsession = lambda: SimpleNamespace(post=d.post)
         return d
 
+    async def test_54bdt1c_light_mode_packet(self):
+        cfg = const.SUPPORTED_PROTOCOLS["YUBA_54BDT1C"]
+        modes = [s for s in cfg["extra_selects"] if s["suffix"] == "light_mode"]
+        self.assertEqual(len(modes), 1)
+        for value in modes[0]["options"]:
+            d = self.device("YUBA_54BDT1C", {"runningMode": 13, "timeSet": 16})
+            d._device_id = "AC_0820_01"
+            await d.async_set_field(modes[0]["field"], value)
+            d.post.assert_awaited_once()
+            body = d.post.await_args.kwargs["json"]
+            self.assertEqual(body["id"], 52)
+            self.assertEqual(len(body["params"]), 12)
+            self.assertEqual({k: v for k, v in body["params"].items() if v != 255},
+                             {"lightSet": value, "DIYnextStepNo": 2})
+
     async def test_54bdt1c_nanoex_packet(self):
         for name in ("54BDT1C", "FV-54BDT1C"):
             subtype = const.detect_device_subtype("AC_0820_01", {"devSubTypeId": name})

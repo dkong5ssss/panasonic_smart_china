@@ -339,6 +339,15 @@ YUBA_EXTRA_SELECTS = (
     },
 )
 
+# Panel readbacks confirm identical lightSet values for JDBQVL2 (#27) and 54BDT1C (#60).
+_YUBA_LIGHT_MODE_SELECT = {
+    "field": "lightSet",
+    "options": YUBA_JDBQVL2_LIGHT_MODE_OPTIONS,
+    "suffix": "light_mode",
+    "name_suffix": "照明模式",
+    "icon": "mdi:lightbulb-outline",
+}
+
 YUBA_JDBQVL2_EXTRA_SELECTS = (
     {
         "field": "timeSet",
@@ -351,13 +360,7 @@ YUBA_JDBQVL2_EXTRA_SELECTS = (
         "name_suffix": "定时",
         "icon": "mdi:timer-outline",
     },
-    {
-        "field": "lightSet",
-        "options": YUBA_JDBQVL2_LIGHT_MODE_OPTIONS,
-        "suffix": "light_mode",
-        "name_suffix": "照明模式",
-        "icon": "mdi:lightbulb-outline",
-    },
+    _YUBA_LIGHT_MODE_SELECT,
     {
         "field": "windVoSet",
         # #27: both values are supported by the memory field; panel labels pending.
@@ -561,6 +564,10 @@ _BDT_MODES = {**_TB30_MODES, 13: "nanoeX（除菌）"}
 YUBA_PROTOCOLS[DEVICE_SUBTYPE_YUBA_54BDT1C] = {
     **YUBA_PROTOCOLS[DEVICE_SUBTYPE_YUBA_TB30KL1],
     "label": "YUBA-54BDT1C",
+    "extra_selects": (
+        *YUBA_PROTOCOLS[DEVICE_SUBTYPE_YUBA_TB30KL1]["extra_selects"],
+        _YUBA_LIGHT_MODE_SELECT,
+    ),
     "dev_sub_type_prefixes": ("54BDT1C", "FV-54BDT1C"),
     "exact_sub_type": True,
     "run_mode_to_option": _BDT_MODES,
